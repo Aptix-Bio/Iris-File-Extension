@@ -67,7 +67,9 @@ flowchart LR
    names each fixture's URL, size, SHA-256, IFE version and block coverage;
    `tools/fetch_corpus.py` fetches into `.deps/corpus/` at configure and a
    failure is `FATAL_ERROR`. A manifest entry never names an object that is not
-   yet hosted, since it breaks every configure. The fetch sends the user agent
+   yet hosted, since it breaks every configure, and a regenerated fixture is
+   hosted under a new object name, so the bytes an earlier commit pins stay at
+   the URL it names. The fetch sends the user agent
    `ife-corpus-fetch/1.0`, because the host's bot protection refuses Python's
    default. CI caches the corpus by the manifest's digest.
 9. **Iris-Headers is the one dependency**, fetched by CMake FetchContent into

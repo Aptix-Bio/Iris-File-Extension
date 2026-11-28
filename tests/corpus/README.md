@@ -171,7 +171,10 @@ both 1.1 fixtures were regenerated with `ife_corpus_writer_11` (834 and 844
 bytes) and re-pinned. Appending `FILE_HEADER.SUMMARY_OFFSET` to the 1.1 group
 lengthened the header from 38 to 46 bytes, and the witness gained a
 `FILE_SUMMARY` block right after it (D32), so both were regenerated again (932
-and 942 bytes) and re-pinned on 2026-11-28.
+and 942 bytes) and re-pinned on 2026-11-28. They are hosted under
+`spec-validation/v2/`, a new object name, and the replaced bytes stay at their
+old URLs, so the digest every earlier commit pins keeps resolving; a fixture
+regenerated later takes a new prefix the same way.
 
 Two things need no fixture. Slides over 4 GiB are covered by
 `ife_large_file_tests` (a 4.00 GiB sparse file, 28 KiB actually allocated), and
