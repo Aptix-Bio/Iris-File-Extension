@@ -465,6 +465,23 @@ void test_image_bytes_is_sum_not_product() {
     // ends exactly where the next block begins.
     IFE_CHECK(IMAGE_BYTES_AT + b::IMAGE_BYTES::header_size + IMG_TITLE + IMG_DATA == ANNOTATIONS_AT);
     IFE_CHECK(im.entry(0).orientation() == 90.0f);  // 0x55A0 through load_f16
+    // The block's length is its header plus the two sizes, with no count
+    // (BL-9, RTM Read_01).
+    IFE_CHECK(ib.extent() == b::IMAGE_BYTES::header_size + IMG_TITLE + IMG_DATA);
+}
+
+// A stream that ends past the file is refused by IMAGE_BYTES' own validate(),
+// since no COUNT check bounds a plain block (BL-9, RTM Read_01).
+void test_image_bytes_past_the_file_is_refused() {
+    auto f = make_extended_file();
+    // IMAGE_SIZE as large as the whole file, so the label and stream cannot fit.
+    ::Iris::File::store<std::uint32_t>(
+        f.data() + IMAGE_BYTES_AT + b::IMAGE_BYTES::offset::IMAGE_SIZE,
+        static_cast<std::uint32_t>(f.size()));
+    const auto ib = root(f).metadata_offset().images_offset().entry(0).bytes_offset();
+    const auto status = ib.validate();
+    IFE_CHECK(!static_cast<bool>(status));
+    IFE_CHECK(status.code == b::Check::PAYLOAD_OVERRUN);
 }
 
 void test_annotation_groups_read_from_entries() {
@@ -1268,6 +1285,7 @@ int main() {
     test_wider_stride_is_read_not_rejected();
     test_large_blob_length_reads_full_u32();
     test_image_bytes_is_sum_not_product();
+    test_image_bytes_past_the_file_is_refused();
     test_annotation_groups_read_from_entries();
     test_generated_writers_round_trip();
     test_no_arg_validate_deep_on_every_block();
