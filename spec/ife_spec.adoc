@@ -1028,7 +1028,10 @@ include::{generated}/layout/IMAGE_BYTES.adoc[]
   version that introduced it. The label begins where the header ends and no
   field records the header's length, so a decoder of an earlier version would
   read an added field as the label.
-* The count *shall* equal the sum of TITLE_SIZE and IMAGE_SIZE.
+* The label and the image stream *shall* occupy TITLE_SIZE + IMAGE_SIZE bytes
+  immediately after the header, the label first, and *shall* end within the
+  file. The block's length is therefore its header's size plus TITLE_SIZE plus
+  IMAGE_SIZE.
 
 [[ife-icc-profile]]
 ==== ICC Color Profile
