@@ -599,6 +599,7 @@
     "IMAGE_BYTES": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_IMAGE_BYTES",
+      "payload": ["TITLE_SIZE", "IMAGE_SIZE"],
       "description": "One associated image's ASCII label followed by its compressed byte stream. Not an array: the payload length is TITLE_SIZE + IMAGE_SIZE, so the block needs neither STRIDE nor COUNT. The label is specified (ASCII); the stream that follows is defined by the referencing IMAGE_ENTRY.ENCODING value.",
       "fields": {
         "ife_version": {

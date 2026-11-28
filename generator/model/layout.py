@@ -213,6 +213,11 @@ class BlockLayout:
     # the schema ("from_pairs": true) -- a writer-convenience marker, not a
     # statement about the wire layout.
     from_pairs: bool = False
+    # The header fields whose values sum to the bytes that follow a plain
+    # BLOCK's header ("payload" in the schema): IMAGE_BYTES' label and stream.
+    # An array's or a byte array's payload is derived from its primitive's
+    # COUNT instead; see payload_follows (SB-1.7, RTM Wire_15).
+    payload_sizes: tuple[str, ...] = ()
     # The version group that introduced the block: its recovery tag's group,
     # or for the untagged tile frame the group of its first field. A reader
     # of an earlier version has no such block, and a reader of this version
@@ -529,6 +534,23 @@ def derive_layout(fields_doc: dict[str, Any], constants_doc: dict[str, Any]) -> 
             entry_sizes=tuple(entry_sizes),
             from_pairs=spec.get("from_pairs", False),
             since=since,
+            payload_sizes=tuple(spec.get("payload", ())),
         )
 
     return LayoutResult(primitives=primitives, blocks=blocks)
+
+
+def has_count(block: BlockLayout, layout: LayoutResult) -> bool:
+    """Whether the block's primitive gives it a COUNT: the primitive's
+    flattened fields, ARRAY's and BYTE_ARRAY's, decide, and a block cannot
+    acquire one by naming a field COUNT."""
+    return any(f.name == "COUNT" for f in layout.primitives[block.primitive].fields)
+
+
+def payload_follows(block: BlockLayout, layout: LayoutResult) -> bool:
+    """Whether bytes the block owns begin where its header ends: entries, a
+    counted byte run, or the sizes a plain BLOCK declares as its payload. The
+    emitter's extent() and validate() and --validate's rule 6c all read this,
+    so the generated reader and the append-only gate agree on which blocks
+    have a payload (SB-1.7, RTM Wire_15)."""
+    return bool(block.entry_fields) or has_count(block, layout) or bool(block.payload_sizes)

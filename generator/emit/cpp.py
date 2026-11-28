@@ -24,7 +24,7 @@ from __future__ import annotations
 import struct
 from typing import Any, NamedTuple
 
-from ..model.layout import RECOVERY_PREFIX, FieldLayout, LayoutResult, SpecError, _TYPE_CPP, _canonical_type, constants_groups, is_banner, is_enum_group, parse_int, value_groups, version_key
+from ..model.layout import RECOVERY_PREFIX, FieldLayout, LayoutResult, SpecError, _TYPE_CPP, has_count, _canonical_type, constants_groups, is_banner, is_enum_group, parse_int, value_groups, version_key
 
 
 def _banner(document: dict[str, Any], witness_hash: str) -> str:
@@ -294,8 +294,9 @@ def _size_at(total_name: str, sizes: tuple[tuple[str, int], ...], indent: str) -
 
 def _has_count(block: Any, layout: LayoutResult) -> bool:
     """Whether the block's primitive gives it a COUNT — i.e. something follows
-    the header that has to be addressed."""
-    return any(f.name == "COUNT" for f in layout.primitives[block.primitive].fields)
+    the header that has to be addressed. The model's predicate, which rule 6c
+    reads too."""
+    return has_count(block, layout)
 
 
 def _is_blob(block: Any, layout: LayoutResult) -> bool:
@@ -557,14 +558,14 @@ def _validate_member(name: str, block: Any, layout: LayoutResult) -> Member:
     if _has_payload_sizes(block, layout):
         body += [
             "",
-            "    // TITLE_SIZE and IMAGE_SIZE declare the payload after the header, and",
+            f"    // {' and '.join(block.payload_sizes)} declare the payload after the header, and",
             "    // nothing else bounds them: this block is not an array, so no COUNT",
             "    // check runs for it. A reader trusting TITLE_SIZE once copied past",
             "    // the end of the file while every other check here passed (RC-10.1).",
             "    // extent() is the one formula for the span; in_bounds() above",
             "    // guarantees the subtraction cannot wrap.",
             "    if (const ::Iris::File::Size __ext = extent(); __ext > __size - __offset)",
-            '        return {Check::PAYLOAD_OVERRUN, type, "IMAGE_SIZE", __ext,',
+            f'        return {{Check::PAYLOAD_OVERRUN, type, "{block.payload_sizes[-1]}", __ext,',
             "                __size - __offset, __offset};",
         ]
     body.append("    return {};")
@@ -1455,8 +1456,9 @@ def _emit_writer_defs(
         # no file size to check against; the real bound is enforced on read.
         window = "__offset + size_of(__info)"
         if _has_payload_sizes(block, layout):
-            window += (" + static_cast<::Iris::File::Size>(__info.TITLE_SIZE)"
-                       " + __info.IMAGE_SIZE")
+            first, *rest = block.payload_sizes
+            window += f" + static_cast<::Iris::File::Size>(__info.{first})"
+            window += "".join(f" + __info.{size}" for size in rest)
         out += [
             "",
             "    // Structural validation is unconditional and inline: a few integer",
@@ -1781,15 +1783,16 @@ def _versioned_size_expr(sizes: tuple[tuple[str, int], ...], prefix: str) -> str
 
 
 def _has_payload_sizes(block: Any, layout: LayoutResult) -> bool:
-    """IMAGE_BYTES' shape: a plain BLOCK whose TITLE_SIZE/IMAGE_SIZE declare the
-    payload after its header. Not an array and not a byte array, so neither
-    COUNT check bounds it -- which is why validate() needs its own (RC-10.1).
-    One predicate, read by both extent() and validate(), so the formula and
-    its bound cannot come to disagree about which blocks have the shape.
+    """IMAGE_BYTES' shape: a plain BLOCK whose schema declares, under
+    "payload", the header fields that size the bytes after its header. Not an
+    array and not a byte array, so neither COUNT check bounds it -- which is
+    why validate() needs its own (RC-10.1). One declaration, read by extent(),
+    validate(), store() and --validate's rule 6c, so the formula, its bound
+    and the append-only gate cannot disagree about which blocks have the
+    shape (SB-1.7, RTM Wire_15).
     """
-    own = {f.name for f in (block.header_fields or ())}
     return (not block.entry_fields and not _is_blob(block, layout)
-            and {"TITLE_SIZE", "IMAGE_SIZE"} <= own)
+            and bool(block.payload_sizes))
 
 
 def _emit_extent(out: list[str], block: Any, layout: LayoutResult) -> None:
@@ -1813,7 +1816,7 @@ def _emit_extent(out: list[str], block: Any, layout: LayoutResult) -> None:
     elif _has_payload_sizes(block, layout):
         # IMAGE_BYTES: a plain BLOCK whose two size fields declare the payload
         # (label + compressed stream); there is no COUNT to derive it from.
-        formula = "__hdr + title_size() + image_size()"
+        formula = "__hdr + " + " + ".join(f"{size.lower()}()" for size in block.payload_sizes)
     elif block.primitive == "TILE_FRAME":
         formula = "::Iris::File::primitives::FrameHeader::extent(__hdr)"
     else:
