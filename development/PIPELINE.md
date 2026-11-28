@@ -42,7 +42,10 @@ flowchart LR
    never moved, resized, retyped, renamed or removed; retirement is
    `deprecated` with `{version, reason}` (D2). A change that adds a fact
    refreshes `tests/wire/witness.json` with `tools/refresh_witness.py` in the
-   same commit; `--check` fails until it does. A task that seems to need
+   same commit; `--check` fails until it does. A fixed-location block may grow by
+   an appended group; a block whose payload follows its header gains no header
+   field after its first version, since that moves every older reader's
+   payload (D33). A task that seems to need
    breaking a shipped fact is a task written wrong; the two owner decisions
    that broke one are recorded in `tests/wire/README.md` (the latest, D26).
 4. **Every test is registered in both build systems**, `tests/tests.cmake` and

@@ -46,3 +46,16 @@ shipped fact needs the same: a code-owner decision recorded here. The refresh
 tool has no path that records a break, by design, so the one witness key was
 renamed by hand in the same change; the value, 3, is unchanged, and
 `--validate` passes against it.
+
+A fixed-location block's size grows by an appended version group and is not a
+break, decided 2026-11-28 (D33). `FILE_HEADER.from_sof` went from 38 to 46
+when the 1.1 group gained `SUMMARY_OFFSET` (D32): every field 1.0 defines
+keeps its offset, a 1.0 reader reads the 38 bytes it knows, and a later reader
+gates the new field on the file's version. `from_sof` is therefore cumulative,
+as an entry's `entry_size` is, and `check_permanence` treats it the same way:
+growth passes, and a smaller size, a block that stops being fixed, or one that
+starts being fixed is refused. The witness records the new size through
+`tools/refresh_witness.py`, with no key edited by hand. The opposite holds for
+a block whose payload follows its header (an array, a byte array,
+`IMAGE_BYTES`): no field records that header's length, so a later header group
+would move every older reader's payload, and `--validate` refuses one.

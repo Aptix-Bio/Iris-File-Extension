@@ -71,6 +71,7 @@ enum IFE_EXPORT MapEntryType {
     MAP_ENTRY_ANNOTATION_GROUP_BYTES,
     MAP_ENTRY_CLINICAL_METADATA,
     MAP_ENTRY_TILE_FRAME,
+    MAP_ENTRY_FILE_SUMMARY,
 };
 
 /// Why a run of bytes belongs to no file-map entry (RC-2.3, closed).
@@ -158,8 +159,10 @@ struct IFE_EXPORT ProducerFailure {
 /// ATTRIBUTE_BYTES, sliced by ATTRIBUTE_SIZES).
 struct IFE_EXPORT FieldInfo {
     const char*   name         = nullptr;
-    /// From the block's start. An entry field (`in_entry`) names entry 0's
-    /// copy; entry i's is i × STRIDE further on, STRIDE read from the array.
+    /// From the block's start. An entry field (`in_entry`) counts from its
+    /// entry's start: entry i's copy is at entries_begin() + i × STRIDE +
+    /// field_offset, STRIDE read from the array, and entries_begin() is where
+    /// the header the file's version writes ends.
     std::uint16_t field_offset = 0;
     /// The tag the child must carry: the witness that cannot be damaged,
     /// because it is compiled in rather than read from the file.
