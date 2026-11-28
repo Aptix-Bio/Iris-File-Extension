@@ -55,6 +55,12 @@ catches what layout derivation does not care about but a *file* does:
 * **Ordering** — block order matches recovery-tag order. Tag values are
   positional and therefore on the wire; a reorder redefines every file already
   written, and this is the check that makes deriving them safe.
+* **Growth** (D33) — a block whose payload follows its header (an array, a
+  byte array, `IMAGE_BYTES`) gains no header field after its first version,
+  since no field records the header's length and an older reader would read
+  the new field as payload (rule 6c). `FILE_HEADER`, the one block at a fixed
+  location, may grow by an appended group and may not shrink; the append-only
+  witness check (rule 7) holds that against `tests/wire/witness.json`.
 
 Recovery-tag **values are never authored**. Each is `0x5500` plus its position,
 assigned by the generator. Writing one by hand is itself an error.

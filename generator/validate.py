@@ -276,6 +276,8 @@ def check_permanence(
                     "field was removed or narrowed (growth is legal)"
                 )
         elif key == "from_sof" and isinstance(old, int) and isinstance(new, int):
+            # A fixed-location block may grow and may not shrink (D33, SB-1.7,
+            # RTM Wire_15).
             if new < old:
                 errors.append(
                     f"CHANGED {label}.{key}: {old} → {new} bytes from the start of "
@@ -650,7 +652,7 @@ def validate(
         if not entry.get("summary"):
             problems.append(f"revision {label!r} summarises no changes")
         # The major points, one per bullet, in the order a reader meets them
-        # (SB-1.2, decided 2026-11-28): optional, and a list of sentences when
+        # (D34, SB-1.9, RTM Doc_02): optional, and a list of sentences when
         # present, since the document and the release notes both render it.
         changes = entry.get("changes", [])
         if not isinstance(changes, list) or not all(isinstance(c, str) and c.strip() for c in changes):

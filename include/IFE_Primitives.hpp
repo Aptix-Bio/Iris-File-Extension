@@ -41,6 +41,7 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <concepts>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -285,6 +286,9 @@ inline ::Iris::File::blocks::FILE_HEADER versioned_root(const BYTE* __base, size
 /// before its later fields is (SB-1.7, RTM Wire_15). Never less than the first
 /// version's entry, which every entry holds.
 template <class Entry>
+    requires requires(std::uint32_t __v) {
+        { Entry::entry_size_at(__v) } -> std::convertible_to<Size>;
+    }
 [[nodiscard]] constexpr Size read_width(std::uint32_t version, Size stride) noexcept {
     return std::min<Size>(Entry::entry_size_at(version), std::max<Size>(stride, Entry::entry_size_at(0)));
 }

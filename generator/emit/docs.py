@@ -90,15 +90,15 @@ def _type_column(field: FieldLayout) -> str:
     return f"`{field.type_name}`"
 
 
-def _cell(text: str) -> str:
-    """A table cell: strip the newlines AsciiDoc would treat as a row break."""
-    return " ".join(text.split()).replace("|", "\\|")
-
-
 def _line(text: str) -> str:
     """One line of a list: newlines folded. A `|` needs no escape outside a table,
-    where `\\|` would print its backslash."""
+    where `\\|` would print its backslash (D34, SB-1.9, RTM Doc_02)."""
     return " ".join(text.split())
+
+
+def _cell(text: str) -> str:
+    """A table cell: one line, with the `|` that would end the cell escaped."""
+    return _line(text).replace("|", "\\|")
 
 
 def _layout_table(title: str, fields: tuple[FieldLayout, ...]) -> list[str]:
@@ -266,8 +266,8 @@ def emit_revision_history(document: dict[str, Any], witness_hash: str) -> str:
             f"*Version {version}* — {when}, {authors}::",
             _line(entry.get("summary", "")),
         ]
-        # The major points as bullets under the summary (SB-1.2, decided
-        # 2026-11-28); a list right after a labelled item's text nests in it.
+        # The major points as bullets under the summary (D34, SB-1.9,
+        # RTM Doc_02); a list right after a labelled item's text nests in it.
         out += [f"* {_line(change)}" for change in entry.get("changes", [])]
         # A revision may carry an erratum: something the version did that its
         # summary should not have to bury, because a reader looking for it is
