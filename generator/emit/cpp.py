@@ -412,7 +412,13 @@ def _field_members(
                 # produces. Without this the accessor loads eight bytes past
                 # the end of the block a file of an earlier version wrote, and
                 # follows whatever it finds there.
-                body.append(f"    if (__version < {_version_of(field.since):#010x}u) return {target}{{}};")
+                # RTM Wire_15: an entry's offset is gated on the stored stride as its
+                # scalars are: a narrower stride than this field's end means
+                # the entry was written before the field existed.
+                guard = f"__version < {_version_of(field.since):#010x}u"
+                if stride_gated:
+                    guard += f" || __stride < offset::{field.name} + size::{field.name}"
+                body.append(f"    if ({guard}) return {target}{{}};")
             body += [
                 f"    const ::Iris::File::Offset __at = ::Iris::File::load<::Iris::File::Offset>(",
                 f"        __base + __offset + offset::{field.name});",
@@ -586,10 +592,19 @@ def _validate_deep_member(name: str, block: Any) -> Member:
         '        return {Check::CYCLE, type, "", __path.depth, MAX_BLOCK_DEPTH, __offset};',
     ]
 
-    def walk(field, source: str, indent: str) -> list[str]:
+    def walk(field, source: str, indent: str, in_entry: bool = False) -> list[str]:
         handle = f"__t_{field.name.lower()}"
         lines = [f"{indent}{{", f"{indent}    const auto {handle} = {source};"]
-        if field.nullable:
+        if not field.nullable and field.since != "1.0":
+            # RTM Wire_15: a required offset added by a later version is required only of
+            # a file of that version, and of an entry wide enough to hold it.
+            guard = f"__version >= {_version_of(field.since):#010x}u"
+            if in_entry:
+                entry_type = "std::remove_cvref_t<decltype(__e)>"
+                guard += (f" && __e.__stride >= {entry_type}::offset::{field.name}"
+                          f" + {entry_type}::size::{field.name}")
+            lines.append(f"{indent}    if ({guard}) {{")
+        elif field.nullable:
             lines += [
                 f"{indent}    // Optional: NULL_OFFSET means absent and is legal; any",
                 f"{indent}    // other unusable value is not.",
@@ -620,7 +635,7 @@ def _validate_deep_member(name: str, block: Any) -> Member:
                  "    for (std::uint32_t __i = 0; __i < count(); ++__i) {",
                  "        const auto __e = entry(__i);"]
         for field in entry_edges:
-            body += walk(field, f"__e.{_accessor(field.name)}()", "        ")
+            body += walk(field, f"__e.{_accessor(field.name)}()", "        ", in_entry=True)
         body.append("    }")
     body += ["    __path.pop();", "    return {};"]
     return Member(
@@ -1572,6 +1587,9 @@ def emit_blocks_header(
         out.append(f"struct {name} {{")
         _emit_folded_primitive(out, block, layout, types)
         out.append(f'    static constexpr char type[] = "{name}";')
+        # RTM Wire_15: each block's first version, which bounds a reader of it.
+        out.append("    /// The version that introduced this block; a file of an earlier one has none.")
+        out.append(f"    static constexpr std::uint32_t since = {_version_of(block.since):#010x}u;")
         recovery_enum = _pascal("recovery_codes")
         if block.recovery_tag:
             out.append(f"    static constexpr ::Iris::File::constants::{recovery_enum} recovery =")
@@ -1588,6 +1606,7 @@ def emit_blocks_header(
             chain_fields += [f for f in prim.fields if f not in inherited]
         out.extend(_emit_size_offset(chain_fields + list(own)))
         _emit_version_markers(out, "    ", "header_size", block.header_sizes)
+        out += _size_at("header_size", block.header_sizes, "    ")
         if block.from_sof is not None:
             out.append(
                 f"    /// Fixed at byte 0; occupies the first {block.from_sof} B of the file."
@@ -1598,7 +1617,8 @@ def emit_blocks_header(
         out.append("    /// whether these bytes are the block they claim to be. For code that")
         out.append("    /// reads DAMAGED files on purpose -- recovery, the file map -- and must")
         out.append("    /// see a block whose witnesses failed. Everything else wants the bool.")
-        out.append("    [[nodiscard]] constexpr bool in_bounds() const noexcept { return fits(header_size); }")
+        # RTM Wire_15: bounded by the header the file's version writes.
+        out.append("    [[nodiscard]] constexpr bool in_bounds() const noexcept { return fits(header_size_at(__version)); }")
         out.append("")
         out.append("    /// A usable handle: validate() passes -- both witnesses agree and every")
         out.append("    /// declared extent fits the file. This was in_bounds() until RC-10.1,")
@@ -1846,7 +1866,7 @@ def _emit_inline_definitions(
                 out.append("}")
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::Offset {name}::entries_begin() const noexcept {{")
-            out.append("    return entries_at(header_size);")
+            out.append("    return entries_at(header_size_at(__version));")
             out.append("}")
             out.append("")
             out.append(
@@ -1859,7 +1879,7 @@ def _emit_inline_definitions(
         elif _is_blob(block, layout):
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::Offset {name}::entries_begin() const noexcept {{")
-            out.append("    return entries_at(header_size);")
+            out.append("    return entries_at(header_size_at(__version));")
             out.append("}")
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::ByteSpan {name}::bytes() const noexcept {{")
@@ -2252,8 +2272,9 @@ def _reference_fields_view(layout: LayoutResult) -> list[str]:
 
     The recovery census walks the offset graph from this table (FastFHIR's
     reflected_fields_view), as validate_deep walks it from the same
-    `points_to`. field_offset counts from the block's start; an entry field
-    names entry 0's copy. `since` is 0 for a 1.0 field, which the generated
+    `points_to`. field_offset counts from the block's start; an entry field's
+    counts from its entry's start, since the entries begin where the header the
+    file's version writes ends (SB-1.7, RTM Wire_15). `since` is 0 for a 1.0 field, which the generated
     accessors never gate either. The switch has no `default`, so a new tagged
     block is a -Wswitch warning until it is listed.
     """
@@ -2278,7 +2299,7 @@ def _reference_fields_view(layout: LayoutResult) -> list[str]:
                 "            static constexpr FieldInfo fields[] = {"]
         for f, in_entry in fields:
             child = layout.blocks[f.points_to].recovery_tag
-            offset = block.header_size + f.offset if in_entry else f.offset
+            offset = f.offset
             out.append(
                 f'                {{"{f.name}", {offset}, {rc}::{child}, '
                 f"{str(bool(f.nullable)).lower()}, {str(in_entry).lower()}, "

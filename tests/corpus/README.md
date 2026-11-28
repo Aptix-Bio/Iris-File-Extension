@@ -130,8 +130,8 @@ version.
 
 ## Coverage
 
-The corpus reaches **18 of the 18 block types**, plus the optional tile frame
-(`TILE_FRAME`, a prefix rather than one of the 18). That number is produced by
+The corpus reaches **19 of the 19 block types**, plus the optional tile frame
+(`TILE_FRAME`, a prefix rather than one of the 19). That number is produced by
 `ife_corpus_tests` from what it actually walked — never from what the manifest
 claims, so a fixture that fails to load subtracts from it instead of being
 credited with everything it declared.
@@ -168,7 +168,10 @@ block-compressed encodings, and a JPEG witness writes zero, so a nonzero
 count is pinned in memory by `ife_builder_layered_tests` instead. Appending
 it to the draft 1.1 group lengthened TILE_TABLE from 46 to 48 bytes, so
 both 1.1 fixtures were regenerated with `ife_corpus_writer_11` (834 and 844
-bytes) and re-pinned.
+bytes) and re-pinned. Appending `FILE_HEADER.SUMMARY_OFFSET` to the 1.1 group
+lengthened the header from 38 to 46 bytes, and the witness gained a
+`FILE_SUMMARY` block right after it (D32), so both were regenerated again (932
+and 942 bytes) and re-pinned on 2026-11-28.
 
 Two things need no fixture. Slides over 4 GiB are covered by
 `ife_large_file_tests` (a 4.00 GiB sparse file, 28 KiB actually allocated), and

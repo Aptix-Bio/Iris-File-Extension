@@ -29,8 +29,8 @@
   },
   "v1_1_witness.test_slide": {
     "url": "https://examples.iris.aptix.bio/spec-validation/v1_1_witness.test_slide",
-    "size": 834,
-    "sha256": "c4844be3d8f057feeb508da825fcef6c971a49def8b2b3afe872bc3990996bb1",
+    "size": 932,
+    "sha256": "91d487ca24754b76e7edcdb4d90c8898c0174bec50c94f222a3f6bef08c57a3c",
     "version": "1.1",
     "kind": "slide",
     "role": "witness",
@@ -38,6 +38,7 @@
     "covers": "Every block IFE 1.1 defines except CIPHER, plus the optional tile frame, and every 1.1 optional value at a non-default setting: TILE_LENGTH 128 (not the 256 that zero and absence both mean), layer Z_PLANES 3, per-stream frame Z_PLANES varying 3/0/0 (a tile may carry fewer planes than its layer's maximum), MICRONS_PLANE 0.5, and one NULL_TILE slot so the sentinel is exercised by a sparse layer. Mutable while 1.1 is draft; frozen when 1.1 ratifies.",
     "blocks": [
       "FILE_HEADER",
+      "FILE_SUMMARY",
       "TILE_TABLE",
       "LAYER_EXTENTS",
       "TILE_OFFSETS",
@@ -59,8 +60,8 @@
   },
   "cipher_iris.test_slide": {
     "url": "https://examples.iris.aptix.bio/spec-validation/cipher_iris.test_slide",
-    "size": 844,
-    "sha256": "c65e1affec2dd4975e1e9cd5a62365a4796f42ec1fc16f54664c6ab362a2236d",
+    "size": 942,
+    "sha256": "d7aeff804fd6ce25935586620fd5773b8e4b5a5f56e98b6a0d6e1e6ceb486aa0",
     "version": "1.1",
     "kind": "slide",
     "role": "variant",
@@ -68,6 +69,7 @@
     "covers": "The 1.1 witness plus CIPHER. Separate because CIPHER_OFFSET shall be NULL_OFFSET unless ENCODING is TILE_ENCODING_IRIS, which is reserved and unused -- so carrying the block costs a claim no real encoder makes, and that claim is confined to this file rather than spent on a witness.",
     "blocks": [
       "FILE_HEADER",
+      "FILE_SUMMARY",
       "TILE_TABLE",
       "CIPHER",
       "LAYER_EXTENTS",

@@ -102,6 +102,9 @@ def notes(document: dict) -> str:
         "",
         entry.get("summary", ""),
     ]
+    # The same bullets the document's Revision History lists (SB-1.2).
+    if changes := entry.get("changes"):
+        body += ["", *(f"- {change}" for change in changes)]
     if errata := entry.get("errata"):
         body += ["", f"> **Erratum.** {errata}"]
 

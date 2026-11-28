@@ -542,6 +542,31 @@ if(IFE_BUILD_TESTS)
                 ${PROJECT_SOURCE_DIR}/tests/generator/test_attributes_version.py
     )
 
+    # FILE_HEADER, the one block at a fixed location, may grow by an appended
+    # field; a smaller one is refused (SB-1.7, RTM Wire_15).
+    add_test(
+        NAME ife_generator_fixed_location_growth
+        COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/generator/test_fixed_location_growth.py
+    )
+
+    # A block whose payload follows its header gains no header field after its
+    # first version, since that would move every older reader's payload
+    # (SB-1.7, RTM Wire_15).
+    add_test(
+        NAME ife_generator_payload_header_growth
+        COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/generator/test_payload_header_growth.py
+    )
+
+    # A revision's changes are bullets after its summary, in the document and
+    # in the release notes alike (SB-1.2, RTM Wire_14).
+    add_test(
+        NAME ife_generator_revision_changes
+        COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/generator/test_revision_changes.py
+    )
+
     # The generated layer is a build product: this build compiles it from its
     # own tree and the source tree holds none of it (R-7). CMake-only, since
     # Bazel's genrule writes into $(RULEDIR) by construction.

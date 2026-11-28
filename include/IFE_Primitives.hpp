@@ -40,6 +40,7 @@
 #define IFE_Primitives_hpp
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -253,27 +254,39 @@ struct FrameHeader {
 // ---------------------------------------------------------------------------
 namespace Iris::File {
 
-/// The root handle. Its own version is unknowable until it has been read, so
-/// it is constructed with UINT32_MAX — every gate open for exactly one block —
-/// which lets it read its own version field.
+/// The root handle, before its version is known. The version fields are 1.0
+/// fields, so it is constructed at the FILE_HEADER's own first version: it
+/// reads them from the bytes 1.0 writes and requires nothing a later version
+/// added (SB-1.7, RTM Wire_15).
 inline ::Iris::File::blocks::FILE_HEADER root_at(const BYTE* __base, size_t __size) noexcept {
-    return ::Iris::File::blocks::FILE_HEADER{__base, 0, __size, UINT32_MAX};
+    return ::Iris::File::blocks::FILE_HEADER{__base, 0, __size, ::Iris::File::blocks::FILE_HEADER::since};
 }
 
 inline ::Iris::File::blocks::FILE_HEADER versioned_root(const BYTE* __base, size_t __size) noexcept {
     const ::Iris::File::blocks::FILE_HEADER bootstrap = root_at(__base, __size);
-    // A root that does not fit its header must not have its version fields
-    // read — the accessors are raw loads, and a tiny buffer would read past
-    // the mapping (caught by the tiny-file scan test under ASan). The
-    // VERSION_WRITTEN fallback mirrors declared_version's; the caller's
-    // validate() gates whatever happens next.
-    if (!bootstrap)
+    // A root that does not fit its 1.0 header must not have its version
+    // fields read — the accessors are raw loads, and a tiny buffer would read
+    // past the mapping (caught by the tiny-file scan test under ASan). A root
+    // that fits is read for its version even when its witnesses fail, so a
+    // damaged 1.0 file is still read as 1.0. The VERSION_WRITTEN fallback
+    // mirrors declared_version's; the caller's validate() gates whatever
+    // happens next.
+    if (!bootstrap.in_bounds())
         return ::Iris::File::blocks::FILE_HEADER{__base, 0, __size,
                                           ::Iris::File::blocks::VERSION_WRITTEN};
     return ::Iris::File::blocks::FILE_HEADER{__base, 0, __size,
                                       ::Iris::File::primitives::compose_version(
                                           bootstrap.extension_major(),
                                           bootstrap.extension_minor())};
+}
+
+/// The bytes of one entry a reader at `version` reads: the entry its version
+/// writes, or less where the stored stride is narrower, as an entry written
+/// before its later fields is (SB-1.7, RTM Wire_15). Never less than the first
+/// version's entry, which every entry holds.
+template <class Entry>
+[[nodiscard]] constexpr Size read_width(std::uint32_t version, Size stride) noexcept {
+    return std::min<Size>(Entry::entry_size_at(version), std::max<Size>(stride, Entry::entry_size_at(0)));
 }
 
 /// ArrayHeader::readable() for a generated array handle: how many of its
@@ -288,7 +301,7 @@ template <class Array>
     using Entry = std::remove_cvref_t<decltype(__a.entry(0))>;
     return ::Iris::File::primitives::ArrayHeader::readable(__a.entries_begin(), __a.__size,
                                                     __a.stride(), __a.count(),
-                                                    Entry::entry_size);
+                                                    read_width<Entry>(__a.__version, __a.stride()));
 }
 
 /// Why the stream at @p __anchor, on a Z-stacked layer, is not properly framed
@@ -427,11 +440,13 @@ inline void slots_of(const BYTE* __base, Size __size, std::uint32_t __version, O
     b::with_block(__tag, __base, __at, __size, __version, 0, [&](const auto& __h) {
         ArrayGeometry g;            // one per array; empty for a block
         std::uint32_t readable = 0; // entries wholly inside the file
+        Offset entries = 0;
         if constexpr (requires { __h.entries_begin(); __h.stride(); }) {
             using Entry = std::remove_cvref_t<decltype(__h.entry(0))>;
             g        = __geometry ? *__geometry : ArrayGeometry{__h.stride(), __h.count()};
             readable = primitives::ArrayHeader::readable(__h.entries_begin(), __size, g.stride,
-                                                         g.count, Entry::entry_size);
+                                                         g.count, read_width<Entry>(__version, g.stride));
+            entries = __h.entries_begin();
             // A tile entry names a headerless stream, so it is no `points_to`
             // field: it is read here, from the same geometry.
             if (__tag == constants::RecoveryCodes::RECOVER_TILE_OFFSETS)
@@ -447,9 +462,11 @@ inline void slots_of(const BYTE* __base, Size __size, std::uint32_t __version, O
         }
         for (const Abstraction::FieldInfo& f : fields) {
             if (f.since > __version) continue;
+            // An entry offset the stored stride does not reach was not written.
+            if (f.in_entry && g.stride < Size{f.field_offset} + WORD) continue;
             const std::uint32_t n = f.in_entry ? readable : 1;
             for (std::uint32_t i = 0; i < n; ++i) {
-                const Offset seat = __at + f.field_offset + Size{i} * g.stride;
+                const Offset seat = (f.in_entry ? entries : __at) + f.field_offset + Size{i} * g.stride;
                 if (!word_fits(seat)) break;
                 __slots.push_back({.parent = __at, .seat = seat, .repr = Recovery::SlotRepr::Absolute,
                                  .stored = load<std::uint64_t>(__base + seat),

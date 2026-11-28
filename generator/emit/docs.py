@@ -95,6 +95,12 @@ def _cell(text: str) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
+def _line(text: str) -> str:
+    """One line of a list: newlines folded. A `|` needs no escape outside a table,
+    where `\\|` would print its backslash."""
+    return " ".join(text.split())
+
+
 def _layout_table(title: str, fields: tuple[FieldLayout, ...]) -> list[str]:
     # A trailer's fields sit behind the anchor, so its column is a displacement
     # rather than an offset and the heading has to say which -- "Offset -5" in
@@ -258,14 +264,17 @@ def emit_revision_history(document: dict[str, Any], witness_hash: str) -> str:
         when = f"{status} {_readable_date(date)}" if date else status
         out += [
             f"*Version {version}* — {when}, {authors}::",
-            _cell(entry.get("summary", "")),
+            _line(entry.get("summary", "")),
         ]
+        # The major points as bullets under the summary (SB-1.2, decided
+        # 2026-11-28); a list right after a labelled item's text nests in it.
+        out += [f"* {_line(change)}" for change in entry.get("changes", [])]
         # A revision may carry an erratum: something the version did that its
         # summary should not have to bury, because a reader looking for it is
         # looking for exactly this. Rendered as an admonition inside the list
         # item, which is what the `+` continuation is for.
         if errata := entry.get("errata"):
-            out += ["+", "[CAUTION]", "====", _cell(errata), "===="]
+            out += ["+", "[CAUTION]", "====", _line(errata), "===="]
         out.append("")
     return "\n".join(out)
 

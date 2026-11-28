@@ -47,6 +47,7 @@ from .model.layout import (
     SpecError,
     constants_anchor,
     constants_groups,
+    derive_layout,
     is_banner,
     is_enum_group,
     parse_int,
@@ -248,6 +249,8 @@ def check_permanence(
     ``entry_size`` values are cumulative sizes at the close of a version
     group: growth is legal (a field was appended), so shipped sizes are
     lower bounds — shrinkage means a shipped field was removed or narrowed.
+    ``from_sof``, the bytes a fixed-location block occupies, grows the same
+    way; a block that stops or starts being fixed still changed.
     """
     errors: list[str] = []
     for key, old in baseline.items():
@@ -271,6 +274,12 @@ def check_permanence(
                 errors.append(
                     f"CHANGED {label}.{key}: entry size {old} → {new} — a shipped "
                     "field was removed or narrowed (growth is legal)"
+                )
+        elif key == "from_sof" and isinstance(old, int) and isinstance(new, int):
+            if new < old:
+                errors.append(
+                    f"CHANGED {label}.{key}: {old} → {new} bytes from the start of "
+                    "file — a shipped field was removed or narrowed (growth is legal)"
                 )
         elif new != old:
             errors.append(
@@ -640,6 +649,12 @@ def validate(
             problems.append(f"revision {label!r} names no author")
         if not entry.get("summary"):
             problems.append(f"revision {label!r} summarises no changes")
+        # The major points, one per bullet, in the order a reader meets them
+        # (SB-1.2, decided 2026-11-28): optional, and a list of sentences when
+        # present, since the document and the release notes both render it.
+        changes = entry.get("changes", [])
+        if not isinstance(changes, list) or not all(isinstance(c, str) and c.strip() for c in changes):
+            problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of non-empty sentences")
         if entry.get("status") == "ratified" and not entry.get("date"):
             problems.append(
                 f"revision {label!r} is marked ratified but states no date; a ratified "
@@ -749,6 +764,28 @@ def validate(
                     f"enum {group_name}: member {member!r} is a macro in "
                     f"{_PLATFORM_MACROS[canonical]}; rename it."
                 )
+
+    # ---- 6c. a payload's header does not grow (SB-1.7, RTM Wire_15) ----- #
+    # Entries, a byte run and an image block's label begin where the header
+    # ends, and no field records that length: a reader of an earlier version
+    # starts the payload where its own header ends. A header group later than
+    # the block's own first version would move that start for every older
+    # reader, so it is refused here, before any reader is generated.
+    try:
+        layout = derive_layout(fields_doc, constants_doc)
+    except SpecError as error:
+        layout = None
+        problems.append(f"the layout could not be derived, so no payload header was checked: {error}")
+    for name, block in (layout.blocks.items() if layout else ()):
+        names = {field.name for field in block.header_fields}
+        carries_payload = bool(block.entry_fields) or "COUNT" in names or {"TITLE_SIZE", "IMAGE_SIZE"} <= names
+        later = [version for version, _ in block.header_sizes if version_key(version) > version_key(block.since)]
+        if carries_payload and later:
+            problems.append(
+                f"block {name!r} adds header fields in version {later[0]}, after its first version "
+                f"{block.since}; its payload follows the header, so this moves the payload for every "
+                "reader of an earlier version. Add the field to its entries or to another block."
+            )
 
     # ---- 7. the append-only witness (Phase 2 item 1) -------------------- #
     # Every check above sees only the current document; a 1.0 field moved,
