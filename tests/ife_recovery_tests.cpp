@@ -157,6 +157,87 @@ void test_newer_writer_skew_is_not_a_hole() {
     for (const auto& g : same_gaps) IFE_CHECK(g.class_ == GapClass::Hole);
 }
 
+/// A slide whose writer is newer and frames its tiles with a frame four bytes
+/// longer than this build's. A frame grows away from its stream (TILE_FRAME's
+/// trailer layout), so the four bytes sit in front of each frame this build
+/// reads, stamped `major.minor`.
+std::vector<BYTE> newer_framed_slide(std::uint16_t major, std::uint16_t minor) {
+    constexpr Size STREAM = 16;
+    constexpr Size APPENDED = 4;   // the newer writer's frame field
+    const Builder builder = Builder::create({.capacity = Size{1} << 20});
+    const Offset meta_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
+    std::vector<b::TileOffsetEntry> tiles;
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        const Offset at     = builder->claim(APPENDED + b::TILE_PIXEL_DATA::header_size + STREAM);
+        const Offset anchor = at + APPENDED + b::TILE_PIXEL_DATA::header_size;
+        IFE_CHECK(static_cast<bool>(b::store(builder->base(), anchor, b::TilePixelDataCreateInfo{.TILE_INDEX = i})));
+        std::fill_n(builder->base() + anchor, STREAM, BYTE{0xCD});
+        tiles.push_back({.OFFSET = anchor, .SIZE = static_cast<std::uint32_t>(STREAM)});
+    }
+    const std::vector<b::LayerExtentEntry> extents = {{.X_TILES = 2, .Y_TILES = 1, .SCALE = 1.0f}};
+    const Offset tiles_at   = builder->append(b::TileOffsetsCreateInfo{.entries = tiles});
+    const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{.entries = extents});
+    const Offset table_at   = builder->append(b::TileTableCreateInfo{
+        .ENCODING = k::TileEncodings::TILE_ENCODING_JPEG, .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
+        .TILE_OFFSETS_OFFSET = tiles_at, .LAYER_EXTENTS_OFFSET = extents_at,
+        .X_EXTENT = 512, .Y_EXTENT = 256});
+    builder->seal(b::FileHeaderCreateInfo{.EXTENSION_MAJOR = major, .EXTENSION_MINOR = minor,
+                                          .TILE_TABLE_OFFSET = table_at, .METADATA_OFFSET = meta_at});
+    return {builder->base(), builder->base() + builder.head()};
+}
+
+// SB-1.7 (RTM Wire_15): a newer writer's longer frame leaves its run in front of
+// the frame, and it is version skew there as it is behind a longer block.
+void test_newer_writer_frame_skew_is_not_a_hole() {
+    using Abstraction::GapClass;
+    const auto gaps = gaps_of(newer_framed_slide(200, 0));
+    IFE_CHECK(gaps.size() == 2);
+    for (const auto& g : gaps) IFE_CHECK(g.class_ == GapClass::VersionSkew);
+
+    // The control: the same bytes claiming this build's version are holes.
+    const auto same = gaps_of(newer_framed_slide(IFE_SCHEMA_VERSION_MAJOR, IFE_SCHEMA_VERSION_MINOR));
+    IFE_CHECK(same.size() == 2);
+    for (const auto& g : same) IFE_CHECK(g.class_ == GapClass::Hole);
+}
+
+/// An unframed slide with a run exactly a tile frame wide in front of its
+/// stream, stamped `major.minor`. The run follows TILE_OFFSETS, whose layout
+/// 1.1 leaves as 1.0 wrote it, so the run is a frame wide at either version.
+std::vector<BYTE> frame_wide_run_slide(std::uint16_t major, std::uint16_t minor) {
+    constexpr Size STREAM = 16;
+    const Builder builder = Builder::create({.capacity = Size{1} << 20});
+    const Offset meta_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
+    std::vector<b::TileOffsetEntry> tiles(1);
+    const Offset tiles_at = builder->claim(b::size_of(b::TileOffsetsCreateInfo{.entries = tiles}));
+    const Offset run      = builder->claim(b::TILE_PIXEL_DATA::header_size + STREAM);
+    const Offset stream   = run + b::TILE_PIXEL_DATA::header_size;
+    std::fill_n(builder->base() + stream, STREAM, BYTE{0xCD});
+    tiles[0] = {.OFFSET = stream, .SIZE = static_cast<std::uint32_t>(STREAM)};
+    IFE_CHECK(static_cast<bool>(b::store(builder->base(), tiles_at, b::TileOffsetsCreateInfo{.entries = tiles})));
+    const std::vector<b::LayerExtentEntry> extents = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f}};
+    const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{.entries = extents});
+    const Offset table_at   = builder->append(b::TileTableCreateInfo{
+        .ENCODING = k::TileEncodings::TILE_ENCODING_JPEG, .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
+        .TILE_OFFSETS_OFFSET = tiles_at, .LAYER_EXTENTS_OFFSET = extents_at,
+        .X_EXTENT = 256, .Y_EXTENT = 256});
+    builder->seal(b::FileHeaderCreateInfo{.EXTENSION_MAJOR = major, .EXTENSION_MINOR = minor,
+                                          .TILE_TABLE_OFFSET = table_at, .METADATA_OFFSET = meta_at});
+    return {builder->base(), builder->base() + builder.head()};
+}
+
+// SB-1.7 (RTM Wire_15): a file older than the tile frame has no frame to lose,
+// so a run a frame wide in front of a stream says nothing about the stream.
+void test_a_file_before_frames_loses_no_frame() {
+    const auto tile_point = [](const Recovery::Census& c) {
+        return std::any_of(c.points.begin(), c.points.end(), [](const Recovery::Point& pt) {
+            return pt.kind == Recovery::PointKind::Open && pt.slot.repr == Recovery::SlotRepr::TileEntry;
+        });
+    };
+    IFE_CHECK(!tile_point(census_of(frame_wide_run_slide(1, 0))));
+    // The control: at 1.1 the same run is where a frame was lost.
+    IFE_CHECK(tile_point(census_of(frame_wide_run_slide(1, 1))));
+}
+
 // ---- 3. single flips ------------------------------------------------------ //
 
 /// The bytes of a slot's word. A tile entry's word is its OFFSET and its SIZE.
@@ -223,6 +304,15 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
         const Recovery::Edge* e = edge_at(c0, pt.slot.seat);
         if (word_holds(pt.slot, byte) || (e != nullptr && child_header_of[byte] == pt.slot.seat))
             return true;
+        // A flip in a block's own witnesses opens every slot that names it, a
+        // FILE_SUMMARY slot as much as the chain's (SB-1.1), and the clean
+        // census decides only the chain's.
+        if (const Offset damaged = child_header_of[byte];
+            damaged != k::NULL_OFFSET && pt.slot.repr != Recovery::SlotRepr::TileEntry) {
+            const Recovery::Edge* owner = edge_at(c0, damaged);
+            if (owner != nullptr && pt.slot.stored == owner->child)
+                return true;
+        }
         if (pt.slot.repr == Recovery::SlotRepr::Nested) {
             const auto s = slicing.find(pt.slot.parent);
             if (s != slicing.end() && byte >= s->second.first && byte < s->second.second)
@@ -312,6 +402,8 @@ int main(int argc, char** argv) {
 
     test_census_clean_file_is_one_attached_island();
     test_newer_writer_skew_is_not_a_hole();
+    test_newer_writer_frame_skew_is_not_a_hole();
+    test_a_file_before_frames_loses_no_frame();
     test_census_single_flips();
 
     if (g_failures) {

@@ -196,6 +196,15 @@
                 "requirement": "contain the file offset location of a valid metadata header"
               }
             }
+          ],
+          "1.1": [
+            {
+              "name": "SUMMARY_OFFSET",
+              "type": "offset",
+              "points_to": "FILE_SUMMARY",
+              "nullable": true,
+              "description": "Offset of the file summary block, or NULL_OFFSET when the file has none, which every file written under IFE version 1.0 is. An encoder should place the summary immediately after this header, so that a reader's first range request holds both; a reader follows this offset wherever the summary lies."
+            }
           ]
         }
       }
@@ -265,12 +274,12 @@
             {
               "name": "TILE_LENGTH",
               "type": "u16",
-              "description": "Edge length in pixels of the square tiles this slide is divided into. Zero, and absence in a file written under 1.0, both denote the default of 256. Encoders are recommended to use 256."
+              "description": "Edge length in pixels of the square tiles this slide is divided into. Zero, and absence in a file written under IFE version 1.0, both denote the default of 256. Encoders are recommended to use 256."
             },
             {
               "name": "MIP_LEVELS",
               "type": "u16",
-              "description": "Number of mip levels every tile byte-stream of this slide carries, level 0 (the tile at full resolution) first; level n is TILE_LENGTH >> n pixels square. Recorded once for the slide instead of in each tile's frame, so no tile carries the overhead (decided 2026-11-25). Zero, one, and absence in a file written under 1.0 all denote level 0 alone. Under TILE_ENCODING_UASTC the coarsest level, TILE_LENGTH >> (MIP_LEVELS - 1), shall be at least 4 pixels, one UASTC block. Under TILE_ENCODING_XUASTC it shall be 0 or 1, because an XUASTC LDR bitstream records no total length by which concatenated levels could be split. Under every other tile encoding it carries no meaning: writers shall write zero and readers shall ignore it."
+              "description": "Number of mip levels every tile byte-stream of this slide carries, level 0 (the tile at full resolution) first; level n is TILE_LENGTH >> n pixels square. Recorded once for the slide instead of in each tile's frame, so no tile carries the overhead (decided 2026-11-25). Zero, one, and absence in a file written under IFE version 1.0 all denote level 0 alone. Under TILE_ENCODING_UASTC the coarsest level, TILE_LENGTH >> (MIP_LEVELS - 1), shall be at least 4 pixels, one UASTC block. Under TILE_ENCODING_XUASTC it shall be 0 or 1, because an XUASTC LDR bitstream records no total length by which concatenated levels could be split. Under every other tile encoding it carries no meaning: writers shall write zero and readers shall ignore it."
             }
           ]
         }
@@ -454,7 +463,7 @@
               {
                 "name": "Z_PLANES",
                 "type": "u16",
-                "description": "Greatest number of focal (Z) planes carried by any one tile byte-stream in this layer; an individual tile may carry fewer. Zero, and absence in a file written under 1.0, both denote a single plane."
+                "description": "Greatest number of focal (Z) planes carried by any one tile byte-stream in this layer; an individual tile may carry fewer. Zero, and absence in a file written under IFE version 1.0, both denote a single plane."
               }
             ]
           }
@@ -590,6 +599,7 @@
     "IMAGE_BYTES": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_IMAGE_BYTES",
+      "payload": ["TITLE_SIZE", "IMAGE_SIZE"],
       "description": "One associated image's ASCII label followed by its compressed byte stream. Not an array: the payload length is TITLE_SIZE + IMAGE_SIZE, so the block needs neither STRIDE nor COUNT. The label is specified (ASCII); the stream that follows is defined by the referencing IMAGE_ENTRY.ENCODING value.",
       "fields": {
         "ife_version": {
@@ -783,6 +793,78 @@
                 "enum_member": true,
                 "requirement": "name a clinical encoding defined by this specification"
               }
+            }
+          ]
+        }
+      }
+    },
+    "// MARK: - FILE SUMMARY": "The byte ranges a reader needs before its first tiles, which an encoder should place immediately after the file header so that one range request returns both.",
+    "FILE_SUMMARY": {
+      "primitive": "BLOCK",
+      "recovery_tag": "RECOVER_FILE_SUMMARY",
+      "description": "The offset and size of each block a reader needs before it renders the first tiles: the tile table, the layer extents, the tile offsets, the metadata and the colour profile. A reader that fetches byte ranges, from an object store or a network share, can read the file header and this block in its first request and every listed block in its second, then stream tiles; an encoder should place this block immediately after the file header, and the listed blocks next to one another, so those reads are one range each, but IFE requires no block order and every range here is exact wherever the blocks lie. Each pair repeats a location the file records elsewhere, so a reader that ignores this block, or a file without one, reaches every block through the file header's offsets as before. The block has a fixed size, so an encoder reserves it when it starts writing and fills it at finalisation.",
+      "fields": {
+        "ife_version": {
+          "1.1": [
+            {
+              "name": "TILE_TABLE_OFFSET",
+              "type": "offset",
+              "points_to": "TILE_TABLE",
+              "nullable": false,
+              "description": "Offset of the tile table, which holds the slide's encoding, format and extent."
+            },
+            {
+              "name": "TILE_TABLE_SIZE",
+              "type": "u64",
+              "description": "Byte length of the TILE_TABLE block, its header and payload together, so TILE_TABLE_OFFSET and TILE_TABLE_SIZE are the exact range a reader requests for it."
+            },
+            {
+              "name": "LAYER_EXTENTS_OFFSET",
+              "type": "offset",
+              "points_to": "LAYER_EXTENTS",
+              "nullable": false,
+              "description": "Offset of the layer extents array, the pyramid's dimensions."
+            },
+            {
+              "name": "LAYER_EXTENTS_SIZE",
+              "type": "u64",
+              "description": "Byte length of the LAYER_EXTENTS block, its header and payload together, so LAYER_EXTENTS_OFFSET and LAYER_EXTENTS_SIZE are the exact range a reader requests for it."
+            },
+            {
+              "name": "TILE_OFFSETS_OFFSET",
+              "type": "offset",
+              "points_to": "TILE_OFFSETS",
+              "nullable": false,
+              "description": "Offset of the tile offsets array, which locates every tile byte-stream."
+            },
+            {
+              "name": "TILE_OFFSETS_SIZE",
+              "type": "u64",
+              "description": "Byte length of the TILE_OFFSETS block, its header and payload together, so TILE_OFFSETS_OFFSET and TILE_OFFSETS_SIZE are the exact range a reader requests for it."
+            },
+            {
+              "name": "METADATA_OFFSET",
+              "type": "offset",
+              "points_to": "METADATA",
+              "nullable": false,
+              "description": "Offset of the metadata block, whose physical scale (microns per pixel, magnification) a viewer shows with the first tiles and whose offsets reach the attributes, images and annotations."
+            },
+            {
+              "name": "METADATA_SIZE",
+              "type": "u64",
+              "description": "Byte length of the METADATA block, its header and payload together, so METADATA_OFFSET and METADATA_SIZE are the exact range a reader requests for it."
+            },
+            {
+              "name": "ICC_PROFILE_OFFSET",
+              "type": "offset",
+              "points_to": "ICC_PROFILE",
+              "nullable": true,
+              "description": "Offset of the ICC colour profile. Listed because a tile's colour is correct only once its profile is applied, and without this pair its location is known only after the metadata block is read; NULL_OFFSET when none is encoded."
+            },
+            {
+              "name": "ICC_PROFILE_SIZE",
+              "type": "u64",
+              "description": "Byte length of the ICC_PROFILE block, its header and payload together, so ICC_PROFILE_OFFSET and ICC_PROFILE_SIZE are the exact range a reader requests for it, or zero when it is not encoded."
             }
           ]
         }

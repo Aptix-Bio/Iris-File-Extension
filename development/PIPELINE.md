@@ -42,7 +42,10 @@ flowchart LR
    never moved, resized, retyped, renamed or removed; retirement is
    `deprecated` with `{version, reason}` (D2). A change that adds a fact
    refreshes `tests/wire/witness.json` with `tools/refresh_witness.py` in the
-   same commit; `--check` fails until it does. A task that seems to need
+   same commit; `--check` fails until it does. A fixed-location block may grow by
+   an appended group; a block whose payload follows its header gains no header
+   field after its first version, since that moves every older reader's
+   payload (D33). A task that seems to need
    breaking a shipped fact is a task written wrong; the two owner decisions
    that broke one are recorded in `tests/wire/README.md` (the latest, D26).
 4. **Every test is registered in both build systems**, `tests/tests.cmake` and
@@ -64,7 +67,9 @@ flowchart LR
    names each fixture's URL, size, SHA-256, IFE version and block coverage;
    `tools/fetch_corpus.py` fetches into `.deps/corpus/` at configure and a
    failure is `FATAL_ERROR`. A manifest entry never names an object that is not
-   yet hosted, since it breaks every configure. The fetch sends the user agent
+   yet hosted, since it breaks every configure, and a regenerated fixture is
+   hosted under a new object name, so the bytes an earlier commit pins stay at
+   the URL it names. The fetch sends the user agent
    `ife-corpus-fetch/1.0`, because the host's bot protection refuses Python's
    default. CI caches the corpus by the manifest's digest.
 9. **Iris-Headers is the one dependency**, fetched by CMake FetchContent into
@@ -75,7 +80,11 @@ flowchart LR
 10. **CI on Blacksmith** (D23). Every job runs on a label Blacksmith documents,
     checked by `tools/runner_labels_lint.py` in the `spec` job, and has
     `timeout-minutes`; `CMAKE_BUILD_PARALLEL_LEVEL` sets the runner's vCPU
-    count.
+    count. Every action is pinned by its commit with its version in a comment,
+    every workflow starts from `permissions: {}` with grants per job, and every
+    checkout sets `persist-credentials: false`; `cmake -P
+    cmake/workflow_pins.cmake` in the `spec` job holds the three
+    (`tools/workflow_pins_lint.py`, CI-4.3).
 11. **Byte order is proved on a big-endian host.** The `big-endian (s390x)` job
     cross-compiles with `g++-s390x-linux-gnu` and runs every test under
     `qemu-s390x` (`cmake --workflow --preset big-endian`), without Docker (D4).
@@ -144,7 +153,7 @@ flowchart LR
 
 | Workflow | Job | Checks |
 |---|---|---|
-| `ci.yml` | `spec documents and drift` | runner labels, the review configuration, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
+| `ci.yml` | `spec documents and drift` | runner labels, the action pins and grants, the review configuration, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
 | `ci.yml` | `build and test` (GCC, Clang, MSVC, AppleClang, Xcode) | CMake build and `ctest` per compiler |
 | `ci.yml` | `bazel build and test` (Linux, Windows) | `bazel test //...` |
 | `ci.yml` | `Iris-Slide builds against this branch` | the consumer's build against this checkout |

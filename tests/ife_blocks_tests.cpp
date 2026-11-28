@@ -1101,12 +1101,13 @@ void test_appended_offset_field_is_version_gated() {
 
 // The no-arg validate_deep() entry point, called on every block type.
 //
-// Traversal calls the VisitPath form, so the 17 non-root no-arg overloads
+// Traversal calls the VisitPath form, so the 18 non-root no-arg overloads
 // never execute anywhere else; they are public API -- do not delete them as
 // dead code -- and must all succeed on a valid file. make_extended_file()
-// supplies twelve of the eighteen blocks; the six it lacks -- CIPHER,
+// supplies twelve of the nineteen blocks; six of the seven it lacks -- CIPHER,
 // ATTRIBUTES and its two arrays, TILE_PIXEL_DATA, CLINICAL_METADATA -- are
-// appended below with the generated writers. That is also the first
+// appended below with the generated writers, and ife_v11_witness_tests calls
+// FILE_SUMMARY's over the 1.1 witness. That is also the first
 // execution of store()/size_of() for TILE_PIXEL_DATA and CLINICAL_METADATA,
 // and of the 1.1 accessors CLINICAL_METADATA carries.
 void test_no_arg_validate_deep_on_every_block() {

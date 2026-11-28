@@ -344,11 +344,102 @@
             8,
             30
           ]
+        ],
+        "1.1": [
+          [
+            "SUMMARY_OFFSET",
+            "offset",
+            8,
+            38
+          ]
         ]
       },
-      "from_sof": 38,
+      "from_sof": 46,
       "primitive": "FILE_HEADER",
       "recovery_tag": 21761
+    },
+    "FILE_SUMMARY": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ]
+        ],
+        "1.1": [
+          [
+            "TILE_TABLE_OFFSET",
+            "offset",
+            8,
+            10
+          ],
+          [
+            "TILE_TABLE_SIZE",
+            "u64",
+            8,
+            18
+          ],
+          [
+            "LAYER_EXTENTS_OFFSET",
+            "offset",
+            8,
+            26
+          ],
+          [
+            "LAYER_EXTENTS_SIZE",
+            "u64",
+            8,
+            34
+          ],
+          [
+            "TILE_OFFSETS_OFFSET",
+            "offset",
+            8,
+            42
+          ],
+          [
+            "TILE_OFFSETS_SIZE",
+            "u64",
+            8,
+            50
+          ],
+          [
+            "METADATA_OFFSET",
+            "offset",
+            8,
+            58
+          ],
+          [
+            "METADATA_SIZE",
+            "u64",
+            8,
+            66
+          ],
+          [
+            "ICC_PROFILE_OFFSET",
+            "offset",
+            8,
+            74
+          ],
+          [
+            "ICC_PROFILE_SIZE",
+            "u64",
+            8,
+            82
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "BLOCK",
+      "recovery_tag": 21778
     },
     "ICC_PROFILE": {
       "fields": {
@@ -1004,6 +1095,7 @@
         "RECOVER_CIPHER": 21763,
         "RECOVER_CLINICAL_METADATA": 21777,
         "RECOVER_FILE_HEADER": 21761,
+        "RECOVER_FILE_SUMMARY": 21778,
         "RECOVER_ICC_PROFILE": 21772,
         "RECOVER_IMAGES": 21770,
         "RECOVER_IMAGE_BYTES": 21771,

@@ -24,6 +24,12 @@
  *   5. a newer-minor file's known prefix reads correctly and nothing warns
  *      or fails (append-only: the 1.0/200.0 prefix is always readable).
  *
+ *   6. a parse at each version ends where that version ends: a block is
+ *      bounded by the header its own version writes, so a block flush with the
+ *      end of the file validates at 1.0 and at 1.1 (the fixture grows
+ *      TILE_TABLE at 200.0), the deep walk returns before any later group's
+ *      offset, and an entry's later offset is gated on the stored stride.
+ *
  * The reverse direction — the production 1.0 build reading this 200.0 file —
  * is ife_version_gating_backward_tests.cpp.
  *
@@ -32,6 +38,7 @@
  * version-gated reader must never cross.
  */
 #include "IFE_Blocks.hpp"
+#include "IFE_Primitives.hpp"   // readable_entries
 #include "ife_fixture_layout.hpp"
 
 #include <cstdio>
@@ -104,6 +111,7 @@ void store_header(BYTE* p, Offset fh_end, Offset tt, Offset md, std::uint32_t ve
     ::Iris::File::store<std::uint32_t>(p + b::FILE_HEADER::offset::FILE_REVISION, 7);
     ::Iris::File::store<std::uint64_t>(p + b::FILE_HEADER::offset::TILE_TABLE_OFFSET, tt);
     ::Iris::File::store<std::uint64_t>(p + b::FILE_HEADER::offset::METADATA_OFFSET, md);
+    ::Iris::File::store<std::uint64_t>(p + b::FILE_HEADER::offset::SUMMARY_OFFSET, k::NULL_OFFSET);
 }
 
 void store_tile_table(BYTE* p, Offset at, Offset le, Offset to) {
@@ -285,6 +293,56 @@ void test_newer_minor_reads_without_error() {
     IFE_CHECK(h.tile_table_offset().layer_extents_offset().entry(0).reserved_extent() == RESERVED_EXTENT_VALUE);
 }
 
+// SB-1.7 (RTM Wire_15): each version's fields are one block, and a parse at
+// 1.0 leaves before the next.
+void test_a_1_0_parse_ends_where_1_0_ends() {
+    // Exactly the bytes 1.0 writes.
+    std::vector<BYTE> table(b::TILE_TABLE::header_size_v1_0, 0);
+    store_tile_table(table.data(), 0, 0, 0);
+    IFE_CHECK((static_cast<bool>(b::TILE_TABLE{table.data(), 0, table.size(), V1_0}.validate())));
+    IFE_CHECK((!b::TILE_TABLE{table.data(), 0, table.size(), V200_0}.validate()));
+
+    std::vector<BYTE> header(b::FILE_HEADER::header_size_v1_0, 0);
+    ::Iris::File::store<std::uint32_t>(header.data() + b::FILE_HEADER::offset::MAGIC, k::MAGIC_BYTES);
+    ::Iris::File::store<std::uint16_t>(header.data() + b::FILE_HEADER::offset::RECOVERY,
+                                static_cast<std::uint16_t>(k::RecoveryCodes::RECOVER_FILE_HEADER));
+    IFE_CHECK((static_cast<bool>(b::FILE_HEADER{header.data(), 0, header.size(), V1_0}.validate())));
+    IFE_CHECK((!b::FILE_HEADER{header.data(), 0, header.size(), V200_0}.validate()));
+
+    // The 1.1 slots hold a wild offset: a 1.0 walk never reads them, and a
+    // walk at their version refuses the same bytes.
+    auto f = make_file(V1_0, b::FILE_HEADER::header_size, b::LAYER_EXTENTS::LAYER_EXTENT::entry_size, true);
+    ::Iris::File::store<std::uint64_t>(f.data() + b::FILE_HEADER::offset::SUMMARY_OFFSET, f.size() + 1);
+    IFE_CHECK(static_cast<bool>(root(f, V1_0).validate_deep()));
+    IFE_CHECK(root(f, V1_0).summary_offset().__offset == k::NULL_OFFSET);
+    IFE_CHECK(root(f, V200_0).validate_deep().code == b::Check::OUT_OF_BOUNDS);
+}
+
+// SB-1.7 (RTM Wire_15): the same holds at the next step, 1.1 to 200.0.
+void test_a_1_1_parse_ends_where_1_1_ends() {
+    const std::uint32_t V1_1 = ::Iris::File::primitives::compose_version(1, 1);
+    std::vector<BYTE> table(b::TILE_TABLE::header_size_at(V1_1), 0);
+    store_tile_table(table.data(), 0, 0, 0);
+    IFE_CHECK((static_cast<bool>(b::TILE_TABLE{table.data(), 0, table.size(), V1_1}.validate())));
+    IFE_CHECK((!b::TILE_TABLE{table.data(), 0, table.size(), V200_0}.validate()));
+    IFE_CHECK(b::TILE_TABLE::header_size_at(V1_1) < b::TILE_TABLE::header_size_at(V200_0));
+
+    // An image array written at 1.1, flush with the end of the file: every
+    // entry is readable at 200.0, and the offset 200.0 added reads absent.
+    constexpr std::uint32_t COUNT = 2;
+    const std::uint16_t stride = static_cast<std::uint16_t>(b::IMAGES::IMAGE_ENTRY::entry_size_at(V1_1));
+    std::vector<BYTE> images(b::IMAGES::header_size + COUNT * stride, 0xEE);
+    ::Iris::File::store<std::uint64_t>(images.data() + b::IMAGES::offset::VALIDATION, 0);
+    ::Iris::File::store<std::uint16_t>(images.data() + b::IMAGES::offset::RECOVERY,
+                                static_cast<std::uint16_t>(k::RecoveryCodes::RECOVER_IMAGES));
+    ::Iris::File::store<std::uint16_t>(images.data() + b::IMAGES::offset::STRIDE, stride);
+    ::Iris::File::store<std::uint32_t>(images.data() + b::IMAGES::offset::COUNT, COUNT);
+    const b::IMAGES array{images.data(), 0, images.size(), V200_0};
+    IFE_CHECK(::Iris::File::readable_entries(array) == COUNT);
+    for (std::uint32_t i = 0; i < COUNT; ++i)
+        IFE_CHECK(array.entry(i).thumbnail_offset().__offset == k::NULL_OFFSET);
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +352,8 @@ int main() {
     test_200_0_file_read_with_version_forced_to_1_0();
     test_wide_stride_is_stepped_and_tail_skipped();
     test_newer_minor_reads_without_error();
+    test_a_1_0_parse_ends_where_1_0_ends();
+    test_a_1_1_parse_ends_where_1_1_ends();
 
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
