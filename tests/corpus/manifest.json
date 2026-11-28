@@ -28,7 +28,7 @@
     ]
   },
   "v1_1_witness.test_slide": {
-    "url": "https://examples.iris.aptix.bio/spec-validation/v1_1_witness.test_slide",
+    "url": "https://examples.iris.aptix.bio/spec-validation/v2/v1_1_witness.test_slide",
     "size": 932,
     "sha256": "91d487ca24754b76e7edcdb4d90c8898c0174bec50c94f222a3f6bef08c57a3c",
     "version": "1.1",
@@ -59,7 +59,7 @@
     ]
   },
   "cipher_iris.test_slide": {
-    "url": "https://examples.iris.aptix.bio/spec-validation/cipher_iris.test_slide",
+    "url": "https://examples.iris.aptix.bio/spec-validation/v2/cipher_iris.test_slide",
     "size": 942,
     "sha256": "d7aeff804fd6ce25935586620fd5773b8e4b5a5f56e98b6a0d6e1e6ceb486aa0",
     "version": "1.1",
