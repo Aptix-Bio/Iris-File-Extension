@@ -48,7 +48,9 @@ from .model.layout import (
     constants_anchor,
     constants_groups,
     derive_layout,
+    has_count,
     is_banner,
+    payload_follows,
     is_enum_group,
     parse_int,
     value_groups,
@@ -778,11 +780,27 @@ def validate(
     except SpecError as error:
         layout = None
         problems.append(f"the layout could not be derived, so no payload header was checked: {error}")
-    for name, block in (layout.blocks.items() if layout else ()):
-        names = {field.name for field in block.header_fields}
-        carries_payload = bool(block.entry_fields) or "COUNT" in names or {"TITLE_SIZE", "IMAGE_SIZE"} <= names
+    # Which blocks have a payload is read from the model, the same predicate
+    # the emitter's extent() and validate() use: an array's or a byte array's
+    # COUNT comes from its primitive, and a plain BLOCK's payload from its
+    # "payload" declaration. A field that merely happens to be named COUNT or
+    # IMAGE_SIZE decides nothing.
+    for name, block in (layout.blocks.items() if layout is not None else ()):
+        assert layout is not None
+        own = {header_field.name: header_field for header_field in block.header_fields}
+        for size in block.payload_sizes:
+            size_field = own.get(size)
+            if size_field is None:
+                problems.append(f"block {name!r} declares payload size {size!r}, which is not one of its header fields")
+            elif size_field.type_name not in ("u8", "u16", "u32", "u64"):
+                problems.append(
+                    f"block {name!r} declares payload size {size!r} of type {size_field.type_name!r}; "
+                    "a size is an unsigned integer"
+                )
+        if block.payload_sizes and (block.entry_fields or has_count(block, layout)):
+            problems.append(f"block {name!r} declares a payload and its primitive {block.primitive!r} already counts one")
         later = [version for version, _ in block.header_sizes if version_key(version) > version_key(block.since)]
-        if carries_payload and later:
+        if payload_follows(block, layout) and later:
             problems.append(
                 f"block {name!r} adds header fields in version {later[0]}, after its first version "
                 f"{block.since}; its payload follows the header, so this moves the payload for every "

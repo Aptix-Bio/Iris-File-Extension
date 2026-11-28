@@ -7,6 +7,11 @@ by a later version would therefore move every older reader's payload, so `valida
 A block at a fixed location, or one with nothing after its header, may grow (a fixed block's
 size is checked by tests/generator/test_fixed_location_growth.py).
 
+Which blocks have a payload is decided by the schema's structure and never by a field's name: an
+array's or a byte array's COUNT comes from its primitive, and a plain BLOCK's payload from its
+`payload` declaration. So IMAGE_BYTES with its size fields renamed is still refused, and a plain
+block that gains a field merely named COUNT may still grow.
+
 Stdlib-only, like test_deprecated.py: a plain script that exits non-zero on failure.
 """
 
@@ -44,6 +49,23 @@ def _grown(fields: dict[str, Any], block: str) -> dict[str, Any]:
     return out
 
 
+def _renamed_image_sizes(fields: dict[str, Any]) -> dict[str, Any]:
+    """IMAGE_BYTES with its two size fields under other names, its payload declared by them."""
+    out = copy.deepcopy(fields)
+    spec = out["blocks"]["IMAGE_BYTES"]
+    renames = {"TITLE_SIZE": "LABEL_LENGTH", "IMAGE_SIZE": "STREAM_LENGTH"}
+    for field in spec["fields"]["ife_version"]["1.0"]:
+        field["name"] = renames[field["name"]]
+    spec["payload"] = list(renames.values())
+    return out
+
+
+def _grown_named(fields: dict[str, Any], block: str, name: str) -> dict[str, Any]:
+    out = _grown(fields, block)
+    out["blocks"][block]["fields"]["ife_version"][_NEW_GROUP][0]["name"] = name
+    return out
+
+
 def main() -> int:
     failures: list[str] = []
     constants = _load("ife_constants.json")
@@ -59,6 +81,29 @@ def main() -> int:
             failures.append(f"{block}: a header field at {_NEW_GROUP} was not refused; problems: {problems}")
         if block in _ALLOWED and named:
             failures.append(f"{block}: a header field at {_NEW_GROUP} was refused: {named}")
+
+    # The payload follows the structure: renamed size fields are still a payload, and a field
+    # named COUNT on a block with nothing after its header is not.
+    problems, _ = validate(_grown(_renamed_image_sizes(fields), "IMAGE_BYTES"), constants, header)
+    if not [p for p in problems if "IMAGE_BYTES" in p and _PHRASE in p]:
+        failures.append(f"IMAGE_BYTES with renamed size fields: growth was not refused; problems: {problems}")
+    problems, _ = validate(_grown_named(fields, "METADATA", "COUNT"), constants, header)
+    if [p for p in problems if "METADATA" in p and _PHRASE in p]:
+        failures.append(f"METADATA gaining a field named COUNT was refused: {problems}")
+
+    # A payload declaration names the block's own unsigned size fields.
+    for sizes, phrase in ((["TITLE_SIZE", "NO_SUCH_FIELD"], "not one of its header fields"),):
+        broken = copy.deepcopy(fields)
+        broken["blocks"]["IMAGE_BYTES"]["payload"] = sizes
+        problems, _ = validate(broken, constants, header)
+        if not [p for p in problems if phrase in p]:
+            failures.append(f"payload {sizes}: not refused with {phrase!r}; problems: {problems}")
+    broken = copy.deepcopy(fields)
+    broken["blocks"]["ICC_PROFILE"]["payload"] = ["COUNT"]
+    problems, _ = validate(broken, constants, header)
+    if not [p for p in problems if "already counts one" in p]:
+        failures.append(f"a byte array declaring a payload was not refused; problems: {problems}")
+
     for failure in failures:
         print(failure, file=sys.stderr)
     if not failures:
