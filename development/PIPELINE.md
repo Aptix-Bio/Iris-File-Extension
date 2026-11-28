@@ -75,7 +75,11 @@ flowchart LR
 10. **CI on Blacksmith** (D23). Every job runs on a label Blacksmith documents,
     checked by `tools/runner_labels_lint.py` in the `spec` job, and has
     `timeout-minutes`; `CMAKE_BUILD_PARALLEL_LEVEL` sets the runner's vCPU
-    count.
+    count. Every action is pinned by its commit with its version in a comment,
+    every workflow starts from `permissions: {}` with grants per job, and every
+    checkout sets `persist-credentials: false`; `cmake -P
+    cmake/workflow_pins.cmake` in the `spec` job holds the three
+    (`tools/workflow_pins_lint.py`, CI-4.3).
 11. **Byte order is proved on a big-endian host.** The `big-endian (s390x)` job
     cross-compiles with `g++-s390x-linux-gnu` and runs every test under
     `qemu-s390x` (`cmake --workflow --preset big-endian`), without Docker (D4).
@@ -144,7 +148,7 @@ flowchart LR
 
 | Workflow | Job | Checks |
 |---|---|---|
-| `ci.yml` | `spec documents and drift` | runner labels, the review configuration, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
+| `ci.yml` | `spec documents and drift` | runner labels, the action pins and grants, the review configuration, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
 | `ci.yml` | `build and test` (GCC, Clang, MSVC, AppleClang, Xcode) | CMake build and `ctest` per compiler |
 | `ci.yml` | `bazel build and test` (Linux, Windows) | `bazel test //...` |
 | `ci.yml` | `Iris-Slide builds against this branch` | the consumer's build against this checkout |

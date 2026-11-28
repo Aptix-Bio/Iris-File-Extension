@@ -20,8 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-WORKFLOWS = ROOT / ".github" / "workflows"
+from workflow_text import display_name, report, workflow_files
 
 BLACKSMITH = re.compile(
     r"^blacksmith-(?:"
@@ -48,7 +47,7 @@ def findings(workflow: Path) -> list[str]:
     out = []
     for number, line in enumerate(workflow.read_text().splitlines(), start=1):
         code = _code(line)
-        where = f"{workflow.relative_to(ROOT)}:{number}"
+        where = f"{display_name(workflow)}:{number}"
         if "-latest" in code:
             out.append(f"{where}: a -latest label moves with the image")
         for label in ANY_BLACKSMITH.findall(code):
@@ -64,19 +63,8 @@ def findings(workflow: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    workflows = sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml"))
-    if not workflows:
-        print(f"no workflow files under {WORKFLOWS}", file=sys.stderr)
-        return 1
-    problems = [f for w in workflows for f in findings(w)]
-    for problem in problems:
-        print(problem, file=sys.stderr)
-    if problems:
-        print(f"{len(problems)} runner label problem(s)", file=sys.stderr)
-        return 1
-    if "--quiet" not in argv:
-        print(f"runner labels: {len(workflows)} workflow(s), every job on a pinned Blacksmith runner")
-    return 0
+    return report(workflow_files([]), findings, "runner label",
+                  "every job on a pinned Blacksmith runner", "--quiet" in argv)
 
 
 if __name__ == "__main__":

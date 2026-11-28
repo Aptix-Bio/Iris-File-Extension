@@ -72,8 +72,10 @@ jobs:
         run: python3 tools/runner_labels_lint.py
       # CI-4.3 (RTM Pipeline_04): each action pinned by its commit, each grant made per job, each
       # checkout without the token.
-      - name: Every action pinned and every grant per job
-        run: python3 tools/workflow_pins_lint.py
+      - name: Every action pinned and every workflow from permissions {}
+        run: cmake -P cmake/workflow_pins.cmake
+      - name: The pins lint reports exactly its planted problems
+        run: cmake -P cmake/tests/workflow_pins_test.cmake
       # CI-3: review.yml runs under pull_request_target with the model key;
       # this fails a change that would let it check out or run a pull
       # request's code, widen a job's token, or move a secret.
