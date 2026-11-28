@@ -213,6 +213,16 @@ class BlockLayout:
     # the schema ("from_pairs": true) -- a writer-convenience marker, not a
     # statement about the wire layout.
     from_pairs: bool = False
+    # The header fields whose values sum to the bytes that follow a plain
+    # BLOCK's header ("payload" in the schema): IMAGE_BYTES' label and stream.
+    # An array's or a byte array's payload is derived from its primitive's
+    # COUNT instead; see payload_follows (SB-1.7, RTM Wire_15).
+    payload_sizes: tuple[str, ...] = ()
+    # The version group that introduced the block: its recovery tag's group,
+    # or for the untagged tile frame the group of its first field. A reader
+    # of an earlier version has no such block, and a reader of this version
+    # sizes it by header_sizes[0], which starts here.
+    since: str = "1.0"
 
 
 @dataclass(frozen=True)
@@ -380,6 +390,23 @@ def _derive_fields(
     return fields, offset, sizes
 
 
+def _block_since(
+    recovery: str | None, header_fields: list[FieldLayout], constants_doc: dict[str, Any]
+) -> str:
+    """The version group that introduced a block.
+
+    A tagged block arrives with its recovery tag, so the tag's version group
+    dates it. The tile frame carries no tag; its first field dates it.
+    """
+    if recovery is None:
+        return min((field.since for field in header_fields), key=version_key)
+    groups = constants_doc.get("recovery_codes", {}).get("ife_version", {})
+    version = next((version for version, members in groups.items() if recovery in members), None)
+    if version is None:
+        raise SpecError(f"recovery tag {recovery!r} is in no version group of recovery_codes")
+    return version
+
+
 def derive_layout(fields_doc: dict[str, Any], constants_doc: dict[str, Any]) -> LayoutResult:
     """Derive every layout from the two spec documents.
 
@@ -470,9 +497,14 @@ def derive_layout(fields_doc: dict[str, Any], constants_doc: dict[str, Any]) -> 
                 primitive.backward,
             )
             header_fields += more
+        since = _block_since(recovery, header_fields, constants_doc)
+        # Every version from the block's own on has a size, so a reader of the
+        # block's first version is bounded by what that version writes: the
+        # primitive alone when the block's own fields arrived later (SB-1.7, RTM Wire_15).
         if not header_sizes:
-            # No own fields: the block is exactly its primitive, at 1.0.
-            header_sizes = [("1.0", header_size)]
+            header_sizes = [(since, header_size)]
+        elif version_key(header_sizes[0][0]) > version_key(since):
+            header_sizes.insert(0, (since, primitive.size))
 
         entry_name = entry_size = None
         entry_fields: tuple[FieldLayout, ...] = ()
@@ -501,6 +533,24 @@ def derive_layout(fields_doc: dict[str, Any], constants_doc: dict[str, Any]) -> 
             header_sizes=tuple(header_sizes),
             entry_sizes=tuple(entry_sizes),
             from_pairs=spec.get("from_pairs", False),
+            since=since,
+            payload_sizes=tuple(spec.get("payload", ())),
         )
 
     return LayoutResult(primitives=primitives, blocks=blocks)
+
+
+def has_count(block: BlockLayout, layout: LayoutResult) -> bool:
+    """Whether the block's primitive gives it a COUNT: the primitive's
+    flattened fields, ARRAY's and BYTE_ARRAY's, decide, and a block cannot
+    acquire one by naming a field COUNT."""
+    return any(f.name == "COUNT" for f in layout.primitives[block.primitive].fields)
+
+
+def payload_follows(block: BlockLayout, layout: LayoutResult) -> bool:
+    """Whether bytes the block owns begin where its header ends: entries, a
+    counted byte run, or the sizes a plain BLOCK declares as its payload. The
+    emitter's extent() and validate() and --validate's rule 6c all read this,
+    so the generated reader and the append-only gate agree on which blocks
+    have a payload (SB-1.7, RTM Wire_15)."""
+    return bool(block.entry_fields) or has_count(block, layout) or bool(block.payload_sizes)

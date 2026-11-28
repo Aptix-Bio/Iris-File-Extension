@@ -55,6 +55,13 @@ catches what layout derivation does not care about but a *file* does:
 * **Ordering** — block order matches recovery-tag order. Tag values are
   positional and therefore on the wire; a reorder redefines every file already
   written, and this is the check that makes deriving them safe.
+* **Growth** (D33) — a block whose payload follows its header (an array or a
+  byte array by its primitive, a plain block by its `payload` declaration)
+  gains no header field after its first version,
+  since no field records the header's length and an older reader would read
+  the new field as payload (rule 6c). `FILE_HEADER`, the one block at a fixed
+  location, may grow by an appended group and may not shrink; the append-only
+  witness check (rule 7) holds that against `tests/wire/witness.json`.
 
 Recovery-tag **values are never authored**. Each is `0x5500` plus its position,
 assigned by the generator. Writing one by hand is itself an error.
@@ -196,6 +203,13 @@ section order, so a reader moving between the two is never re-orienting.
   because a byte's stride is intrinsically 1. Neither is an exception to be
   tidied away — they are why the primitives are declared separately.
   An `array` block also defines an `entry` with its own versioned `fields`.
+* A plain `block` whose header is followed by bytes it owns declares them with
+  `payload`, the header fields whose values sum to the payload's length
+  (`IMAGE_BYTES`: `["TITLE_SIZE", "IMAGE_SIZE"]`). An `array`'s or a
+  `byte_array`'s payload comes from its primitive's `COUNT` and is not
+  declared. The generated `extent()`, `validate()` and `store()` and
+  `--validate`'s growth rule read the declaration, never a field's name, so a
+  payload the schema does not declare does not exist to any of them.
 * Append-only rule: a new minor version adds a new `ife_version` group;
   existing groups are never edited or reordered. All fields currently live
   under `"1.0"`; `"1.1"` and later are reserved for append-only additions.

@@ -104,6 +104,9 @@ int main(int argc, char** argv) {
     b::TileOffsetsCreateInfo tiles_info{.entries = tiles};
 
     const Offset header_at  = place(b::FILE_HEADER::header_size);
+    // SB-1.1 (RTM Wire_14): the summary right after the header, where a
+    // reader's first range request reaches it.
+    const Offset summary_at = place(b::FILE_SUMMARY::header_size);
     const Offset table_at   = place(b::TILE_TABLE::header_size);
     const Offset extents_at = place(b::size_of(extents_info));
     const Offset tiles_at   = place(b::size_of(tiles_info));
@@ -289,11 +292,27 @@ int main(int argc, char** argv) {
         .CLINICAL_OFFSET    = clinical_at,
         .MICRONS_PLANE      = 0.5f}));
 
+    // Each pair is the listed block's offset and its extent as written, so the
+    // summary agrees with the chain it repeats.
+    const auto extent = [](const auto& block) { return block.extent(); };
+    wrote("FILE_SUMMARY", b::store(p, summary_at, b::FileSummaryCreateInfo{
+        .TILE_TABLE_OFFSET    = table_at,
+        .TILE_TABLE_SIZE      = extent(b::TILE_TABLE{p, table_at, file_size, b::VERSION_WRITTEN}),
+        .LAYER_EXTENTS_OFFSET = extents_at,
+        .LAYER_EXTENTS_SIZE   = extent(b::LAYER_EXTENTS{p, extents_at, file_size, b::VERSION_WRITTEN}),
+        .TILE_OFFSETS_OFFSET  = tiles_at,
+        .TILE_OFFSETS_SIZE    = extent(b::TILE_OFFSETS{p, tiles_at, file_size, b::VERSION_WRITTEN}),
+        .METADATA_OFFSET      = meta_at,
+        .METADATA_SIZE        = extent(b::METADATA{p, meta_at, file_size, b::VERSION_WRITTEN}),
+        .ICC_PROFILE_OFFSET   = icc_at,
+        .ICC_PROFILE_SIZE     = extent(b::ICC_PROFILE{p, icc_at, file_size, b::VERSION_WRITTEN})}));
+
     wrote("FILE_HEADER", b::store(p, header_at, b::FileHeaderCreateInfo{
         .FILE_SIZE         = file_size,
         .FILE_REVISION     = 7,
         .TILE_TABLE_OFFSET = table_at,
-        .METADATA_OFFSET   = meta_at}));
+        .METADATA_OFFSET   = meta_at,
+        .SUMMARY_OFFSET    = summary_at}));
 
     // The frames, then the pixel bytes they precede. store() takes the frame's
     // START offset and writes backward-displaced fields forward from it, so

@@ -101,7 +101,7 @@ FileMapEntry classify_block(const BYTE* base, Size size, uint32_t version, Offse
     const Size extent = b::with_block(tag, base, off, size, version, Size{0}, [room](const auto& h) -> Size {
         const Size whole = h.extent();
         if (whole <= room) return whole;
-        const Size header = std::remove_cvref_t<decltype(h)>::header_size;
+        const Size header = std::remove_cvref_t<decltype(h)>::header_size_at(h.__version);
         return header <= room ? header : Size{0};
     });
     return {Abstraction::entry_for(tag), off, extent};
@@ -263,9 +263,22 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
     // cycle weighs them. A header slot keeps its claim, because it is the one
     // slot allowed to name its child, and the other word is the damage. Nested
     // attribute values may legitimately share a structure, so a child only
-    // they claim keeps its first claim.
+    // they claim keeps its first claim. A FILE_SUMMARY slot repeats a link the
+    // chain holds (SB-1.1, RTM Wire_14): where another slot also claims the
+    // child, the summary's agreement is corroboration, and it steps aside
+    // without opening a question; where it claims a child alone, the chain's
+    // own link was lost, and the summary's claim stands.
+    const auto mirrors = [&B, &intact](size_t i) {
+        const auto parent = B.anchors.find(intact[i].slot.parent);
+        return parent != B.anchors.end() && parent->second.tag == k::RecoveryCodes::RECOVER_FILE_SUMMARY;
+    };
     std::vector<bool> dropped(intact.size(), false);
-    for (const auto& [child, claimants] : contested) {
+    for (auto& [child, claimants] : contested) {
+        for (const size_t i : claimants)
+            dropped[i] = dropped[i] || mirrors(i);
+        std::erase_if(claimants, mirrors);
+        if (claimants.size() < 2)
+            continue;
         const bool shared = std::all_of(claimants.begin(), claimants.end(), [&](size_t i) {
             return intact[i].slot.repr == Recovery::SlotRepr::Nested;
         });
@@ -333,7 +346,7 @@ uint64_t next_block_after(const Board& B, uint64_t off) {
 // The header an array of `tag` has before its entries.
 Size array_header(const Board& B, Offset off, k::RecoveryCodes tag) {
     return b::with_block(tag, B.base, off, B.size, B.version, Size{0}, [](const auto& h) -> Size {
-        if constexpr (requires { h.entries_begin(); h.stride(); }) return std::remove_cvref_t<decltype(h)>::header_size;
+        if constexpr (requires { h.entries_begin(); h.stride(); }) return std::remove_cvref_t<decltype(h)>::header_size_at(h.__version);
         return 0;   // a block, or a byte array: no entries
     });
 }
@@ -348,11 +361,11 @@ ArrayGeometry stamped(const Board& B, Offset off) {
 // never one; nor is a block another slot already names (H5). An array whose
 // entries name no block -- layer extents, attribute sizes, and tile offsets,
 // whose streams have no witness of their own -- cannot answer, and says no.
-bool names_an_entry(const Board& B, k::RecoveryCodes tag, Size header, uint64_t entry) {
+bool names_an_entry(const Board& B, k::RecoveryCodes tag, uint64_t entry) {
     for (const Abstraction::FieldInfo& f : Abstraction::reference_fields_view(tag)) {
         if (!f.in_entry)
             continue;
-        const uint64_t seat = entry + (f.field_offset - header);
+        const uint64_t seat = entry + f.field_offset;
         if (!in_extent(seat, sizeof(std::uint64_t), B.size))
             return false;
         const Offset child = load<std::uint64_t>(B.base + seat);
@@ -376,7 +389,7 @@ std::optional<ArrayGeometry> derive(const Board& B, Offset off, k::RecoveryCodes
     const Shape shape = b::with_block(tag, B.base, off, B.size, B.version, Shape{}, [&B](const auto& h) {
         if constexpr (requires { h.entries_begin(); h.stride(); }) {
             using Entry = std::remove_cvref_t<decltype(h.entry(0))>;
-            return Shape{std::remove_cvref_t<decltype(h)>::header_size, Entry::entry_size_at(B.version)};
+            return Shape{std::remove_cvref_t<decltype(h)>::header_size_at(B.version), Entry::entry_size_at(B.version)};
         }
         return Shape{};
     });
@@ -393,7 +406,7 @@ std::optional<ArrayGeometry> derive(const Board& B, Offset off, k::RecoveryCodes
     if (st.count <= room) {
         // A count flipped low leaves entries past the stamped ones whose every
         // witness still holds.
-        while (g.count < room && names_an_entry(B, tag, shape.header, entries + g.count * width))
+        while (g.count < room && names_an_entry(B, tag, entries + g.count * width))
             ++g.count;
         return g;
     }
@@ -403,7 +416,7 @@ std::optional<ArrayGeometry> derive(const Board& B, Offset off, k::RecoveryCodes
                                    Abstraction::reference_fields_view(tag).end(),
                                    [](const Abstraction::FieldInfo& f) { return f.in_entry; });
     const bool tiles      = (limit - entries) % width == 0;
-    const bool last_holds = !names || room == 0 || names_an_entry(B, tag, shape.header, entries + (room - 1) * width);
+    const bool last_holds = !names || room == 0 || names_an_entry(B, tag, entries + (room - 1) * width);
     if (!tiles || !last_holds || room > UINT32_MAX)
         return std::nullopt;
     g.count = static_cast<uint32_t>(room);
@@ -489,8 +502,10 @@ bool overlaps(const Board& B, uint64_t at, uint64_t length) {
 // only when it holds, so a frame that took the damage leaves that run behind,
 // where an unframed stream abuts whatever precedes it.
 bool lost_frame(const Board& B, uint64_t stream) {
-    return std::any_of(B.holes.begin(), B.holes.end(), [stream](const Gap& h) {
-        return static_cast<uint64_t>(h.start) + h.length == stream && h.length == b::TILE_PIXEL_DATA::header_size;
+    return std::any_of(B.holes.begin(), B.holes.end(), [stream, &B](const Gap& h) {
+        // A file older than the frame has no frame to lose.
+        return B.version >= b::TILE_PIXEL_DATA::since && static_cast<uint64_t>(h.start) + h.length == stream &&
+               h.length == b::TILE_PIXEL_DATA::header_size_at(B.version);
     });
 }
 
@@ -535,7 +550,7 @@ Judged judge_tile(const Board& B, const Recovery::Slot& s) {
         B.anchors.contains(static_cast<Offset>(s.stored)) || overlaps(B, s.stored, s.claim))
         return {Reading::Dangling, static_cast<Offset>(s.stored)};
     const b::TILE_PIXEL_DATA frame{B.base, static_cast<Offset>(s.stored), B.size, B.version};
-    if (frame.fits(b::TILE_PIXEL_DATA::header_size) &&
+    if (frame.in_bounds() &&
         frame.validation() == s.stored + b::TILE_PIXEL_DATA::offset::VALIDATION)
         return {frame.tile_index() == s.index ? Reading::Intact : Reading::Dangling,
                 static_cast<Offset>(s.stored)};
@@ -770,11 +785,11 @@ FileMap scan_bytes(const BYTE* base, Size size) {
                 !charge(static_cast<Offset>(s.stored), s.claim, Abstraction::MAP_ENTRY_TILE_PIXEL_DATA))
                 continue;
             const b::TILE_PIXEL_DATA frame{base, static_cast<Offset>(s.stored), size, header.__version};
-            if (frame.fits(b::TILE_PIXEL_DATA::header_size) &&
+            if (frame.in_bounds() &&
                 frame.validation() == s.stored + b::TILE_PIXEL_DATA::offset::VALIDATION &&
                 frame.tile_index() == s.index)
-                charge(static_cast<Offset>(s.stored - b::TILE_PIXEL_DATA::header_size),
-                       b::TILE_PIXEL_DATA::header_size, Abstraction::MAP_ENTRY_TILE_FRAME);
+                charge(static_cast<Offset>(s.stored - frame.extent()),
+                       frame.extent(), Abstraction::MAP_ENTRY_TILE_FRAME);
         }
     }
     map.gaps = gaps_in(base, size, map);
@@ -788,7 +803,10 @@ FileMap scan_bytes(const BYTE* base, Size size) {
 // every block of the tag trail the same run, which needs two of them; IFE's
 // growing blocks are mostly single (FILE_HEADER, TILE_TABLE, METADATA), so a
 // single block's run qualifies alone, and a repeated type still must agree.
-// Otherwise the run is a hole.
+// A tile frame grows away from its stream, so a newer writer's longer frame
+// leaves its run in FRONT of the frame this reader sees: a run that every
+// frame follows, at one length, is skew too (SB-1.7, RTM Wire_15). Otherwise the run is a
+// hole.
 std::vector<Gap> gaps_in(const BYTE* base, Size size, const FileMap& map) {
     std::vector<Gap> gaps;
     if (map.empty())
@@ -797,15 +815,18 @@ std::vector<Gap> gaps_in(const BYTE* base, Size size, const FileMap& map) {
     // Each entry covers its extent, but never past the next entry: a block
     // never contains another block's first byte, and a stamped count or length
     // that damage inflated would otherwise swallow every hole behind it.
-    struct Run { Offset start; Size length; k::RecoveryCodes after; };
+    struct Run { Offset start; Size length; k::RecoveryCodes after; bool before_frame; };
     std::vector<Run> runs;
     std::unordered_map<uint16_t, size_t> instances;
+    size_t           frames = 0;
     uint64_t         cursor = 0;
     k::RecoveryCodes after  = k::RecoveryCodes::RECOVER_UNDEFINED;
     for (auto it = map.begin(); it != map.end(); ++it) {
         const auto& [off, e] = *it;
+        const bool frame = e.type == Abstraction::MAP_ENTRY_TILE_FRAME;
+        frames += frame ? 1 : 0;
         if (off > cursor)
-            runs.push_back({static_cast<Offset>(cursor), static_cast<Size>(off - cursor), after});
+            runs.push_back({static_cast<Offset>(cursor), static_cast<Size>(off - cursor), after, frame});
         const auto     next = std::next(it);
         const uint64_t end  = static_cast<uint64_t>(off) + e.size;
         cursor = std::max<uint64_t>(cursor, next == map.end() ? end : std::min<uint64_t>(end, next->first));
@@ -813,12 +834,15 @@ std::vector<Gap> gaps_in(const BYTE* base, Size size, const FileMap& map) {
         ++instances[static_cast<uint16_t>(after)];
     }
     if (map.file_size > cursor)
-        runs.push_back({static_cast<Offset>(cursor), static_cast<Size>(map.file_size - cursor), after});
+        runs.push_back({static_cast<Offset>(cursor), static_cast<Size>(map.file_size - cursor), after, false});
 
     const bool newer = file_is_newer(base, size);
     std::map<std::pair<uint16_t, Size>, size_t> trails;  // (tag, run length) -> how many
-    for (const Run& r : runs)
+    std::map<Size, size_t> fronts;                      // run length before a frame -> how many
+    for (const Run& r : runs) {
         ++trails[{static_cast<uint16_t>(r.after), r.length}];
+        if (r.before_frame) ++fronts[r.length];
+    }
     for (const Run& r : runs) {
         const size_t same = trails[{static_cast<uint16_t>(r.after), r.length}];
         Gap g{r.start, r.length, r.after, GapClass::Hole, "unattributed bytes"};
@@ -829,6 +853,9 @@ std::vector<Gap> gaps_in(const BYTE* base, Size size, const FileMap& map) {
                    same == instances[static_cast<uint16_t>(r.after)]) {
             g.class_ = GapClass::VersionSkew;
             g.why    = "every block of this tag trails the same run, and the file is newer";
+        } else if (newer && r.before_frame && fronts[r.length] == frames) {
+            g.class_ = GapClass::VersionSkew;
+            g.why    = "every tile frame follows the same run, and the file is newer";
         } else if (r.length < p::BlockHeader::HEADER_SIZE) {
             g.why = "unattributed, but too small to have held a block header";
         }

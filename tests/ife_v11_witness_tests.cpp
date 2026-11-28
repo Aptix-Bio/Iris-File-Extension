@@ -63,6 +63,12 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
 
     IFE_CHECK(root.file_revision() == e.revision);
 
+    // FILE_SUMMARY's own no-arg validate_deep(): the walk above reaches the
+    // summary through the VisitPath form, so this is the call that runs it.
+    const auto summary = root.summary_offset();
+    IFE_CHECK(static_cast<bool>(summary));
+    IFE_CHECK(static_cast<bool>(summary.validate_deep()));
+
     // ---- tile table ------------------------------------------------------ //
     const auto tt = root.tile_table_offset();
     IFE_CHECK(static_cast<bool>(tt));

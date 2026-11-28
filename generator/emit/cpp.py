@@ -24,7 +24,7 @@ from __future__ import annotations
 import struct
 from typing import Any, NamedTuple
 
-from ..model.layout import RECOVERY_PREFIX, FieldLayout, LayoutResult, SpecError, _TYPE_CPP, _canonical_type, constants_groups, is_banner, is_enum_group, parse_int, value_groups, version_key
+from ..model.layout import RECOVERY_PREFIX, FieldLayout, LayoutResult, SpecError, _TYPE_CPP, has_count, _canonical_type, constants_groups, is_banner, is_enum_group, parse_int, value_groups, version_key
 
 
 def _banner(document: dict[str, Any], witness_hash: str) -> str:
@@ -294,8 +294,9 @@ def _size_at(total_name: str, sizes: tuple[tuple[str, int], ...], indent: str) -
 
 def _has_count(block: Any, layout: LayoutResult) -> bool:
     """Whether the block's primitive gives it a COUNT — i.e. something follows
-    the header that has to be addressed."""
-    return any(f.name == "COUNT" for f in layout.primitives[block.primitive].fields)
+    the header that has to be addressed. The model's predicate, which rule 6c
+    reads too."""
+    return has_count(block, layout)
 
 
 def _is_blob(block: Any, layout: LayoutResult) -> bool:
@@ -412,7 +413,13 @@ def _field_members(
                 # produces. Without this the accessor loads eight bytes past
                 # the end of the block a file of an earlier version wrote, and
                 # follows whatever it finds there.
-                body.append(f"    if (__version < {_version_of(field.since):#010x}u) return {target}{{}};")
+                # RTM Wire_15: an entry's offset is gated on the stored stride as its
+                # scalars are: a narrower stride than this field's end means
+                # the entry was written before the field existed.
+                guard = f"__version < {_version_of(field.since):#010x}u"
+                if stride_gated:
+                    guard += f" || __stride < offset::{field.name} + size::{field.name}"
+                body.append(f"    if ({guard}) return {target}{{}};")
             body += [
                 f"    const ::Iris::File::Offset __at = ::Iris::File::load<::Iris::File::Offset>(",
                 f"        __base + __offset + offset::{field.name});",
@@ -551,14 +558,14 @@ def _validate_member(name: str, block: Any, layout: LayoutResult) -> Member:
     if _has_payload_sizes(block, layout):
         body += [
             "",
-            "    // TITLE_SIZE and IMAGE_SIZE declare the payload after the header, and",
+            f"    // {' and '.join(block.payload_sizes)} declare the payload after the header, and",
             "    // nothing else bounds them: this block is not an array, so no COUNT",
             "    // check runs for it. A reader trusting TITLE_SIZE once copied past",
             "    // the end of the file while every other check here passed (RC-10.1).",
             "    // extent() is the one formula for the span; in_bounds() above",
             "    // guarantees the subtraction cannot wrap.",
             "    if (const ::Iris::File::Size __ext = extent(); __ext > __size - __offset)",
-            '        return {Check::PAYLOAD_OVERRUN, type, "IMAGE_SIZE", __ext,',
+            f'        return {{Check::PAYLOAD_OVERRUN, type, "{block.payload_sizes[-1]}", __ext,',
             "                __size - __offset, __offset};",
         ]
     body.append("    return {};")
@@ -586,10 +593,19 @@ def _validate_deep_member(name: str, block: Any) -> Member:
         '        return {Check::CYCLE, type, "", __path.depth, MAX_BLOCK_DEPTH, __offset};',
     ]
 
-    def walk(field, source: str, indent: str) -> list[str]:
+    def walk(field, source: str, indent: str, in_entry: bool = False) -> list[str]:
         handle = f"__t_{field.name.lower()}"
         lines = [f"{indent}{{", f"{indent}    const auto {handle} = {source};"]
-        if field.nullable:
+        if not field.nullable and field.since != "1.0":
+            # RTM Wire_15: a required offset added by a later version is required only of
+            # a file of that version, and of an entry wide enough to hold it.
+            guard = f"__version >= {_version_of(field.since):#010x}u"
+            if in_entry:
+                entry_type = "std::remove_cvref_t<decltype(__e)>"
+                guard += (f" && __e.__stride >= {entry_type}::offset::{field.name}"
+                          f" + {entry_type}::size::{field.name}")
+            lines.append(f"{indent}    if ({guard}) {{")
+        elif field.nullable:
             lines += [
                 f"{indent}    // Optional: NULL_OFFSET means absent and is legal; any",
                 f"{indent}    // other unusable value is not.",
@@ -620,7 +636,7 @@ def _validate_deep_member(name: str, block: Any) -> Member:
                  "    for (std::uint32_t __i = 0; __i < count(); ++__i) {",
                  "        const auto __e = entry(__i);"]
         for field in entry_edges:
-            body += walk(field, f"__e.{_accessor(field.name)}()", "        ")
+            body += walk(field, f"__e.{_accessor(field.name)}()", "        ", in_entry=True)
         body.append("    }")
     body += ["    __path.pop();", "    return {};"]
     return Member(
@@ -1440,8 +1456,9 @@ def _emit_writer_defs(
         # no file size to check against; the real bound is enforced on read.
         window = "__offset + size_of(__info)"
         if _has_payload_sizes(block, layout):
-            window += (" + static_cast<::Iris::File::Size>(__info.TITLE_SIZE)"
-                       " + __info.IMAGE_SIZE")
+            first, *rest = block.payload_sizes
+            window += f" + static_cast<::Iris::File::Size>(__info.{first})"
+            window += "".join(f" + __info.{size}" for size in rest)
         out += [
             "",
             "    // Structural validation is unconditional and inline: a few integer",
@@ -1572,6 +1589,9 @@ def emit_blocks_header(
         out.append(f"struct {name} {{")
         _emit_folded_primitive(out, block, layout, types)
         out.append(f'    static constexpr char type[] = "{name}";')
+        # RTM Wire_15: each block's first version, which bounds a reader of it.
+        out.append("    /// The version that introduced this block; a file of an earlier one has none.")
+        out.append(f"    static constexpr std::uint32_t since = {_version_of(block.since):#010x}u;")
         recovery_enum = _pascal("recovery_codes")
         if block.recovery_tag:
             out.append(f"    static constexpr ::Iris::File::constants::{recovery_enum} recovery =")
@@ -1588,6 +1608,7 @@ def emit_blocks_header(
             chain_fields += [f for f in prim.fields if f not in inherited]
         out.extend(_emit_size_offset(chain_fields + list(own)))
         _emit_version_markers(out, "    ", "header_size", block.header_sizes)
+        out += _size_at("header_size", block.header_sizes, "    ")
         if block.from_sof is not None:
             out.append(
                 f"    /// Fixed at byte 0; occupies the first {block.from_sof} B of the file."
@@ -1598,7 +1619,8 @@ def emit_blocks_header(
         out.append("    /// whether these bytes are the block they claim to be. For code that")
         out.append("    /// reads DAMAGED files on purpose -- recovery, the file map -- and must")
         out.append("    /// see a block whose witnesses failed. Everything else wants the bool.")
-        out.append("    [[nodiscard]] constexpr bool in_bounds() const noexcept { return fits(header_size); }")
+        # RTM Wire_15: bounded by the header the file's version writes.
+        out.append("    [[nodiscard]] constexpr bool in_bounds() const noexcept { return fits(header_size_at(__version)); }")
         out.append("")
         out.append("    /// A usable handle: validate() passes -- both witnesses agree and every")
         out.append("    /// declared extent fits the file. This was in_bounds() until RC-10.1,")
@@ -1761,15 +1783,16 @@ def _versioned_size_expr(sizes: tuple[tuple[str, int], ...], prefix: str) -> str
 
 
 def _has_payload_sizes(block: Any, layout: LayoutResult) -> bool:
-    """IMAGE_BYTES' shape: a plain BLOCK whose TITLE_SIZE/IMAGE_SIZE declare the
-    payload after its header. Not an array and not a byte array, so neither
-    COUNT check bounds it -- which is why validate() needs its own (RC-10.1).
-    One predicate, read by both extent() and validate(), so the formula and
-    its bound cannot come to disagree about which blocks have the shape.
+    """IMAGE_BYTES' shape: a plain BLOCK whose schema declares, under
+    "payload", the header fields that size the bytes after its header. Not an
+    array and not a byte array, so neither COUNT check bounds it -- which is
+    why validate() needs its own (RC-10.1). One declaration, read by extent(),
+    validate(), store() and --validate's rule 6c, so the formula, its bound
+    and the append-only gate cannot disagree about which blocks have the
+    shape (SB-1.7, RTM Wire_15).
     """
-    own = {f.name for f in (block.header_fields or ())}
     return (not block.entry_fields and not _is_blob(block, layout)
-            and {"TITLE_SIZE", "IMAGE_SIZE"} <= own)
+            and bool(block.payload_sizes))
 
 
 def _emit_extent(out: list[str], block: Any, layout: LayoutResult) -> None:
@@ -1793,7 +1816,7 @@ def _emit_extent(out: list[str], block: Any, layout: LayoutResult) -> None:
     elif _has_payload_sizes(block, layout):
         # IMAGE_BYTES: a plain BLOCK whose two size fields declare the payload
         # (label + compressed stream); there is no COUNT to derive it from.
-        formula = "__hdr + title_size() + image_size()"
+        formula = "__hdr + " + " + ".join(f"{size.lower()}()" for size in block.payload_sizes)
     elif block.primitive == "TILE_FRAME":
         formula = "::Iris::File::primitives::FrameHeader::extent(__hdr)"
     else:
@@ -1846,7 +1869,7 @@ def _emit_inline_definitions(
                 out.append("}")
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::Offset {name}::entries_begin() const noexcept {{")
-            out.append("    return entries_at(header_size);")
+            out.append("    return entries_at(header_size_at(__version));")
             out.append("}")
             out.append("")
             out.append(
@@ -1859,7 +1882,7 @@ def _emit_inline_definitions(
         elif _is_blob(block, layout):
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::Offset {name}::entries_begin() const noexcept {{")
-            out.append("    return entries_at(header_size);")
+            out.append("    return entries_at(header_size_at(__version));")
             out.append("}")
             out.append("")
             out.append(f"IFE_BLOCKS_LINKAGE ::Iris::File::ByteSpan {name}::bytes() const noexcept {{")
@@ -2252,8 +2275,9 @@ def _reference_fields_view(layout: LayoutResult) -> list[str]:
 
     The recovery census walks the offset graph from this table (FastFHIR's
     reflected_fields_view), as validate_deep walks it from the same
-    `points_to`. field_offset counts from the block's start; an entry field
-    names entry 0's copy. `since` is 0 for a 1.0 field, which the generated
+    `points_to`. field_offset counts from the block's start; an entry field's
+    counts from its entry's start, since the entries begin where the header the
+    file's version writes ends (SB-1.7, RTM Wire_15). `since` is 0 for a 1.0 field, which the generated
     accessors never gate either. The switch has no `default`, so a new tagged
     block is a -Wswitch warning until it is listed.
     """
@@ -2278,7 +2302,7 @@ def _reference_fields_view(layout: LayoutResult) -> list[str]:
                 "            static constexpr FieldInfo fields[] = {"]
         for f, in_entry in fields:
             child = layout.blocks[f.points_to].recovery_tag
-            offset = block.header_size + f.offset if in_entry else f.offset
+            offset = f.offset
             out.append(
                 f'                {{"{f.name}", {offset}, {rc}::{child}, '
                 f"{str(bool(f.nullable)).lower()}, {str(in_entry).lower()}, "

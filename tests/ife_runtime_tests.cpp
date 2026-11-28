@@ -552,11 +552,20 @@ struct TableWalk {
 /// On a clean file both witnesses of each edge hold, so a wrong field_offset
 /// reads a word that names no block of the declared type.
 void follow(TableWalk& w, Offset at, k::RecoveryCodes owner, const FieldInfo& field) {
+    namespace b = ::Iris::File::blocks;
     const BYTE* base   = w.file.data();
     const Size  copies = field.in_entry ? ::Iris::File::load<std::uint32_t>(base + at + p::ArrayHeader::COUNT) : 1;
     const Size  stride = field.in_entry ? ::Iris::File::load<std::uint16_t>(base + at + p::ArrayHeader::STRIDE) : 0;
+    // An entry field counts from its entry, and the entries begin where the
+    // header the file's version writes ends.
+    const Offset from = field.in_entry
+        ? b::with_block(owner, base, at, w.file.size(), w.version, Offset{0}, [](const auto& handle) -> Offset {
+              if constexpr (requires { handle.entries_begin(); }) return handle.entries_begin();
+              return 0;
+          })
+        : at;
     for (Size i = 0; i < copies; ++i) {
-        const Offset child = ::Iris::File::load<std::uint64_t>(base + at + field.field_offset + i * stride);
+        const Offset child = ::Iris::File::load<std::uint64_t>(base + from + field.field_offset + i * stride);
         if (child == k::NULL_OFFSET) {
             IFE_CHECK(field.nullable);
             continue;
@@ -615,8 +624,59 @@ void test_reference_fields_name_every_edge() {
         fields += Iris::File::Abstraction::reference_fields_view(static_cast<k::RecoveryCodes>(tag)).size();
     if (used.size() != fields)
         std::fprintf(stderr, "  the corpus exercises %zu of the table's %zu fields\n", used.size(), fields);
-    IFE_CHECK(fields == 16);   // the spec's points_to edges: RB-2
+    // The spec's points_to edges: RB-2's sixteen, FILE_HEADER.SUMMARY_OFFSET and
+    // FILE_SUMMARY's five (SB-1.1).
+    IFE_CHECK(fields == 22);
     IFE_CHECK(used.size() == fields);
+}
+
+// SB-1.7 (RTM Wire_15): a parse at 1.0 needs only the bytes 1.0 writes, and the
+// root's version is read whenever those bytes are there.
+void test_a_1_0_root_is_read_from_its_own_bytes() {
+    namespace b = ::Iris::File::blocks;
+    std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, "v1_0_witness.test_slide");
+    IFE_CHECK(!f.empty());
+    if (f.empty()) return;
+
+    // A range reader's first window, exactly the 1.0 header long.
+    const ::Iris::File::FileAccessInfo window{f.data(), b::FILE_HEADER::header_size_v1_0};
+    IFE_CHECK(::Iris::File::is_iris_slide_file(window).succeeded());
+    IFE_CHECK(::Iris::File::versioned_root(window.file_ptr, window.file_size).__version ==
+              ::Iris::File::primitives::compose_version(1, 0));
+
+    // A damaged magic number is a failed witness, and the file is still 1.0:
+    // it is read, and recovered, as 1.0.
+    f[b::FILE_HEADER::offset::MAGIC] ^= 0x01;
+    IFE_CHECK(::Iris::File::versioned_root(f.data(), f.size()).__version ==
+              ::Iris::File::primitives::compose_version(1, 0));
+}
+
+// SB-1.1 (RTM Wire_14): the summary is placed where its encoder chose, and a
+// reader follows SUMMARY_OFFSET to it; immediately after the header is a
+// "should".
+void test_the_summary_is_followed_wherever_it_lies() {
+    namespace b = ::Iris::File::blocks;
+    std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, "v1_1_witness.test_slide");
+    IFE_CHECK(!f.empty());
+    if (f.empty()) return;
+    const Offset first = ::Iris::File::load<std::uint64_t>(f.data() + b::FILE_HEADER::offset::SUMMARY_OFFSET);
+    IFE_CHECK(first != k::NULL_OFFSET);
+    if (first == k::NULL_OFFSET) return;
+
+    // The same block, moved to the end of the file, the header's offset and
+    // FILE_SIZE following it.
+    const Offset moved = f.size();
+    f.insert(f.end(), f.begin() + static_cast<std::ptrdiff_t>(first),
+             f.begin() + static_cast<std::ptrdiff_t>(first + b::FILE_SUMMARY::header_size));
+    ::Iris::File::store<std::uint64_t>(f.data() + moved + b::FILE_SUMMARY::offset::VALIDATION, moved);
+    ::Iris::File::store<std::uint64_t>(f.data() + b::FILE_HEADER::offset::SUMMARY_OFFSET, moved);
+    ::Iris::File::store<std::uint64_t>(f.data() + b::FILE_HEADER::offset::FILE_SIZE, f.size());
+
+    const ::Iris::File::FileAccessInfo info{f.data(), f.size()};
+    IFE_CHECK(::Iris::File::validate_file_structure(info).succeeded());
+    const b::FILE_HEADER root = ::Iris::File::versioned_root(f.data(), f.size());
+    IFE_CHECK(root.summary_offset().__offset == moved);
+    IFE_CHECK(root.summary_offset().tile_table_offset().__offset == root.tile_table_offset().__offset);
 }
 
 }  // namespace
@@ -650,6 +710,8 @@ int main(int argc, char** argv) {
     test_shared_nested_structures_are_validated_once();
     test_file_map_finds_every_block();
     test_reference_fields_name_every_edge();
+    test_a_1_0_root_is_read_from_its_own_bytes();
+    test_the_summary_is_followed_wherever_it_lies();
 
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

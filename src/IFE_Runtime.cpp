@@ -515,7 +515,8 @@ Result IFE_EXPORT is_iris_slide_file(const FileAccessInfo& __info) noexcept {
     // MAGIC is a `constant` field, so the generated layer validates it rather
     // than handing it back: FILE_HEADER::validate() checks the magic number,
     // the recovery tag, and that the header fits within the file.
-    return to_result(root_at(__info.file_ptr, __info.file_size).validate());
+    // RTM Wire_15: the root is checked at the version it declares, from the bytes that version writes.
+    return to_result(versioned_root(__info.file_ptr, __info.file_size).validate());
 }
 
 Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept {
@@ -668,7 +669,7 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
             // The label is the first TITLE_SIZE bytes of the image block; the
             // encoded stream is the IMAGE_SIZE bytes that follow it.
             const Size  title_size = bytes.title_size();
-            const auto  payload    = bytes.__offset + b::IMAGE_BYTES::header_size;
+            const auto  payload    = bytes.__offset + b::IMAGE_BYTES::header_size_at(bytes.__version);
             std::string label(reinterpret_cast<const char*>(__info.file_ptr + payload), title_size);
 
             AssociatedImage image;
@@ -702,7 +703,7 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
     }
 
     if (const auto clinical = metadata.clinical_offset(); present(clinical)) {
-        abstraction.clinicalOffset = clinical.__offset + b::CLINICAL_METADATA::header_size;
+        abstraction.clinicalOffset = clinical.entries_begin();
         abstraction.clinicalSize   = clinical.count();
         abstraction.clinicalEncoding = static_cast<uint8_t>(
             clinical.encoding().value_or(k::ClinicalEncodings::CLINICAL_UNDEFINED));
@@ -717,7 +718,7 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
             if (!bytes) fail(bytes.validate());
 
             Abstraction::Annotation note;
-            note.offset    = bytes.__offset + b::ANNOTATION_BYTES::header_size;
+            note.offset    = bytes.entries_begin();
             note.byteSize  = bytes.count();
             note.type      = static_cast<AnnotationTypes>(entry.format());
             note.xLocation = entry.x_location();
@@ -740,7 +741,7 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
                 [&](std::string_view __title, Size __at, std::uint32_t __members) {
                     meta.annotationGroups.emplace(__title);
                     abstraction.annotations.groups[std::string(__title)] = {
-                        .offset = blob.__offset + b::ANNOTATION_GROUP_BYTES::header_size + __at,
+                        .offset = blob.entries_begin() + __at,
                         .number = __members};
                 });
             if (!groups.empty()) throw Failure(FileError::BAD_ANNOTATION_GROUP, groups);
@@ -779,7 +780,8 @@ void queue_children(Abstraction::FileMap& __map, const std::vector<Recovery::Slo
             note(__map, Abstraction::MAP_ENTRY_TILE_PIXEL_DATA, s.stored, s.claim);
     for (auto it = __slots.rbegin(); it != __slots.rend(); ++it)
         if (it->repr != Recovery::SlotRepr::TileEntry)
-            __todo.push_back({it->stored, it->expect, it->parent == 0});
+            // RTM Wire_15: a header slot is required unless it is nullable, as SUMMARY_OFFSET is.
+            __todo.push_back({it->stored, it->expect, it->parent == 0 && !it->nullable});
 }
 
 /// The walk behind generate_file_map; a required block that cannot be read

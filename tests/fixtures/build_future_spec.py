@@ -5,10 +5,14 @@ The committed spec is 1.0-only, so the since-mechanism in the generated
 layer — optional accessors gated by the file version and the stored stride —
 has never executed. Rather than maintain a second copy of the spec that can
 silently drift from the real one, this derives the fixture: the committed
-JSON plus exactly two injected field groups and a version bump.
+JSON plus four injected field groups and a version bump.
 
     FILE_HEADER.fields        + RUNTIME_FLAGS   (u32, block-level gating)
     LAYER_EXTENTS entry       + RESERVED_EXTENT (u16, stride-gated)
+    TILE_TABLE.fields         + TABLE_FLAGS     (u32: a block that is not at a
+                                                 fixed location grows, SB-1.1)
+    IMAGES entry              + THUMBNAIL_OFFSET (a nullable offset in an entry:
+                                                 gated on the stride, SB-1.1)
 
 The version is deliberately extreme (200.0): the test then proves
 the version comparison is numeric, not lexicographic.
@@ -36,6 +40,18 @@ INJECTED_FIELDS = [
         "type": "u16",
         "description": "Synthetic 200.0 fixture field: per-extent reservation.",
     },
+    {
+        "name": "TABLE_FLAGS",
+        "type": "u32",
+        "description": "Synthetic 200.0 fixture field: tile table flags.",
+    },
+    {
+        "name": "THUMBNAIL_OFFSET",
+        "type": "offset",
+        "points_to": "ICC_PROFILE",
+        "nullable": True,
+        "description": "Synthetic 200.0 fixture field: an offset an image entry gains.",
+    },
 ]
 
 
@@ -50,8 +66,9 @@ FIXTURE_REVISION = {
     "status": "draft",
     "authors": ["build_future_spec.py"],
     "summary": "Synthetic version-gating fixture. Appends RUNTIME_FLAGS to the "
-               "file header and RESERVED_EXTENT to the layer extent entry so the "
-               "since-mechanism has fields to gate.",
+               "file header, RESERVED_EXTENT to the layer extent entry, TABLE_FLAGS "
+               "to the tile table and THUMBNAIL_OFFSET to the image entry so the "
+               "since-mechanism has fields to gate at every kind of site.",
 }
 
 
@@ -63,6 +80,8 @@ def main() -> int:
     constants = json.loads((spec_dir / "ife_constants.json").read_text())
     fields["blocks"]["FILE_HEADER"]["fields"]["ife_version"]["200.0"] = [INJECTED_FIELDS[0]]
     fields["blocks"]["LAYER_EXTENTS"]["entry"]["fields"]["ife_version"]["200.0"] = [INJECTED_FIELDS[1]]
+    fields["blocks"]["TILE_TABLE"]["fields"]["ife_version"]["200.0"] = [INJECTED_FIELDS[2]]
+    fields["blocks"]["IMAGES"]["entry"]["fields"]["ife_version"]["200.0"] = [INJECTED_FIELDS[3]]
 
     header = json.loads((spec_dir / "ife_header.json").read_text())
     header["version"] = FIXTURE_VERSION
