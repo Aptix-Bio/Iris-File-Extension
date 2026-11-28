@@ -258,6 +258,13 @@ header; entries follow the complete header region.
 * The count *shall* encode the number of stride-sized entries within the
   array. Byte-blob arrays use a stride of one (1), making the count a byte
   count.
+* A later version *shall not* add fields to an array block's header region,
+  the array header and any block-specific header fields, after the version
+  that introduced the block. Entries begin where that region ends and no field
+  records its length, so a decoder of an earlier version, which sums only the
+  header fields its own version defines, would read an added field as the
+  first entry. A later version adds data to the entry, which the stride lets a
+  prior decoder skip, or to another block reached by an offset.
 
 [[ife-byte-array-header]]
 ==== Byte Array Header
@@ -271,6 +278,10 @@ region.
 
 * The count *shall* encode the number of bytes carried, exclusive of the
   header.
+* A later version *shall not* add fields to a byte array block's header region
+  after the version that introduced the block. The bytes begin where that
+  region ends and no field records its length, so a decoder of an earlier
+  version would read an added field as the first byte carried.
 
 Every string in this specification is carried by a byte array, and its length
 *shall* come from a size field rather than from a terminator.
@@ -1013,6 +1024,10 @@ include::{generated}/layout/IMAGE_BYTES.adoc[]
   the image bytes.
 * IMAGE_SIZE *shall* encode a size greater than zero of a valid image byte
   stream encoded per the entry's image encoding.
+* A later version *shall not* add fields to this block's header after the
+  version that introduced it. The label begins where the header ends and no
+  field records the header's length, so a decoder of an earlier version would
+  read an added field as the label.
 * The count *shall* equal the sum of TITLE_SIZE and IMAGE_SIZE.
 
 [[ife-icc-profile]]
