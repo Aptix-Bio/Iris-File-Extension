@@ -560,7 +560,11 @@ if(IFE_BUILD_TESTS)
     )
 
     # A revision's changes are bullets after its summary, in the document and
-    # in the release notes alike (SB-1.2, RTM Wire_14).
+    # in the release notes alike (D34, SB-1.9, RTM Doc_02).
+    #
+    # The generator tests above and these three are CMake-only: the Bazel
+    # suite declares cc_test targets alone (MODULE.bazel carries no Python
+    # rules), and Bazel runs the Python generator only through its genrules.
     add_test(
         NAME ife_generator_revision_changes
         COMMAND ${Python3_EXECUTABLE}

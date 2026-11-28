@@ -1,6 +1,6 @@
 """A revision's changes are listed as bullets after a one-sentence summary.
 
-SB-1.2 (RTM Wire_14), decided 2026-11-28 so the major points are read first: an entry of
+D34, SB-1.9 (RTM Doc_02), decided 2026-11-28 so the major points are read first: an entry of
 spec/ife_header.json's `revisions` may carry `changes`, a list of non-empty strings in the order a
 reader should meet them. The document's Revision History renders the summary, then each change as
 a bullet under it, and the release notes tools/release_guard.py writes render the same list, so
