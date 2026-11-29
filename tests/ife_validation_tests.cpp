@@ -20,6 +20,7 @@
  */
 #include "IFE_Validation.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -135,29 +136,32 @@ void test_attached_enforces_enum_membership() {
     auto hooks = attached();
     g_diagnostic.clear();
 
-    // A value in the field's width but not in its declared domain.
+    // A value in the field's width but not in its declared domain. 4 and 5 are
+    // undefined since the GPU block encodings left the specification (BL-11,
+    // decided 2026-11-28; RTM Validate_01), so they are refused as 200 is, and
+    // the generated member_name names none of the three.
     b::TileTableCreateInfo table{};
-    table.ENCODING = static_cast<k::TileEncodings>(200);
-    table.FORMAT   = k::PixelFormats::FORMAT_R8G8B8A8;
-
-    const auto status = b::store(f.data(), 0, table, &hooks);
-    IFE_CHECK(!status);
-    IFE_CHECK(status.code == b::Check::CONFORMANCE);
-    IFE_CHECK(status.found == 200);
-    IFE_CHECK(g_diagnostic.find("ENCODING") != std::string::npos);
+    table.FORMAT = k::PixelFormats::FORMAT_R8G8B8A8;
+    for (const std::uint8_t undefined : {std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
+        g_diagnostic.clear();
+        table.ENCODING = static_cast<k::TileEncodings>(undefined);
+        const auto status = b::store(f.data(), 0, table, &hooks);
+        IFE_CHECK(!status);
+        IFE_CHECK(status.code == b::Check::CONFORMANCE);
+        IFE_CHECK(status.found == undefined);
+        IFE_CHECK(g_diagnostic.find("ENCODING") != std::string::npos);
+        IFE_CHECK(k::member_name(table.ENCODING).empty());
+    }
 
     // A declared member passes.
     g_diagnostic.clear();
     table.ENCODING = k::TileEncodings::TILE_ENCODING_JPEG;
     IFE_CHECK(static_cast<bool>(b::store(f.data(), 0, table, &hooks)));
 
-    // Every declared member passes — AV1, UASTC and XUASTC in particular: no
-    // committed bytes carry them (the snapshot is JPEG), so the conformance
-    // layer must accept them on the specification's word, and the reserved
-    // IRIS value too.
+    // Every declared member passes, AV1 in particular: no committed bytes
+    // carry it (the snapshot is JPEG), so the conformance layer must accept it
+    // on the specification's word, and the reserved IRIS value too.
     for (auto encoding : {k::TileEncodings::TILE_ENCODING_AV1,
-                          k::TileEncodings::TILE_ENCODING_UASTC,
-                          k::TileEncodings::TILE_ENCODING_XUASTC,
                           k::TileEncodings::TILE_ENCODING_IRIS}) {
         g_diagnostic.clear();
         table.ENCODING = encoding;

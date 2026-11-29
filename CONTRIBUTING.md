@@ -23,9 +23,10 @@ before opening a PR.
    purpose — the gate compares against it — and is refreshed only as part of a
    reviewed wire change (see "What a wire change requires" below). A witness
    update without a corresponding spec change is a red flag. Its history is
-   not unbroken: it records two deliberate breaks of the invariant, each a
-   code-owner decision, the 1.0 `ATTRIBUTE_SIZE` correction and the
-   reassignment of tile encoding value 3 to `TILE_ENCODING_AV1` (D26), both in
+   not unbroken: it records three deliberate breaks of the invariant, each a
+   code-owner decision, the 1.0 `ATTRIBUTE_SIZE` correction, the
+   reassignment of tile encoding value 3 to `TILE_ENCODING_AV1` (D26) and the
+   removal of tile encodings 4 and 5 from the draft 1.1 group (BL-11), all in
    `tests/wire/README.md`.
 4. **The corpus is pinned, not trusted.** `tests/corpus/manifest.json` pins
    each hosted fixture by SHA-256; a re-uploaded file the manifest has not
