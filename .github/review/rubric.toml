@@ -166,49 +166,5 @@ plan_rows = ["RTM.md"]
 # maintainer joins.
 allow_author = true
 
-# This repository's own items, after the shared ones.
-
-[[item]]
-id = "SpecLedger"
-title = "Specification ledger: spec/*.json changes are append-only, the wire witness is refreshed in the same change, and nothing generated is hand-edited or committed"
-blocking = true
-guidance = """
-spec/ife_header.json, spec/ife_fields.json and spec/ife_constants.json are the single source of
-truth for the wire (spec/README.md; CONTRIBUTING.md, "The absolutes"). A change to them is
-append-only: a field, block, enumeration member or constant already in a version group is never
-moved, resized, retyped, renamed, reordered or removed; new facts arrive only as a new
-`ife_version` group, a new field at the end of a group, a new block with the next recovery tag, or
-a new member; a recovery-tag value is never written by hand; a member is retired only with
-`deprecated` (version and reason) and keeps its value. A diff that edits a shipped fact fails,
-whatever the generator's gate says. A spec addition refreshes tests/wire/witness.json in the same
-pull request (`python3 tools/refresh_witness.py`); a witness change without a matching spec change,
-or one that alters a shipped fact rather than adding one, fails unless the description justifies
-it as a reviewed wire correction recorded in tests/wire/README.md. Generated output matches the
-generator: generated_source/ and generated_docs/ are produced by `python3 generate_IFE.py` at
-configure into the build tree, never in the source tree, and are never hand-edited or committed
-(fix the emitter in generator/emit/ instead). The spec job proves it with `--validate` (consistency
-and the append-only gate against the committed witness), a regeneration, and `--check` (every
-generated file's banner witness hash matches the current spec, and the witness is not stale); the
-description's test results show that job green. A ratified version's corpus fixture is never
-rewritten (CONTRIBUTING.md, "What a wire change requires"). A diff that touches none of spec/,
-generator/, tests/wire/ or the generated directories: not applicable.
-"""
-
-[[item]]
-id = "ByteOrderAndPortability"
-title = "Byte order and portability: little-endian on disk on every host, through IFE_Bytes; the s390x job and the portability lint stay green"
-blocking = true
-guidance = """
-IFE stores every multi-byte value little-endian on disk at every version (spec/ife_spec.adoc;
-include/IFE_Bytes.hpp), which is a claim about every host. New code that reads or writes the file
-goes through the IFE_Bytes loads and stores or the generated handles; a `memcpy`,
-`reinterpret_cast` or pointer cast of file bytes into a multi-byte integer, or a check of the
-host's byte order outside IFE_Bytes, fails. The `big-endian (s390x)` CI job (`cmake --workflow
---preset big-endian`: an s390x cross build whose every test binary runs under qemu-s390x, with
-`ife_host_byte_order_tests` failing unless the binaries execute big-endian) stays green, and a
-change to that job, its preset or cmake/toolchains/ keeps every test running emulated. The
-portability lint (`python3 tools/portability_lint.py`, in the spec job) stays green: no Windows
-SDK macro as a name, no Windows path through a string literal, every public header declared to
-Bazel. Code that builds on one of GCC, Clang, AppleClang, MSVC and Emscripten but not the others
-fails. Not applicable when the diff touches no C++, build file or byte-handling test.
-"""
+# This repository's own items are kept with its plans, where the review bot reads them after the
+# shared ones (moved 2026-11-28), so a merged pull request cannot remove them.
