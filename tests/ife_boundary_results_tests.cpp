@@ -49,6 +49,8 @@
 
 using namespace Iris;
 using namespace Iris::File;
+namespace b = ::Iris::File::blocks;
+namespace k = ::Iris::File::constants;
 
 using Span = std::span<const BYTE>;
 
@@ -122,6 +124,36 @@ bool fails_with(const Result& result, FileError code, const std::string& value) 
         std::fprintf(stderr, "  message does not name '%s': %s\n", value.c_str(), result.message.c_str());
     return result.failed() && result.domain == Domain::IRIS_FILE_EXTENSION &&
            result.code_as<FileError>() == code && named;
+}
+
+/// A one-tile slide whose TILE_TABLE.ENCODING holds `value`, written byte for
+/// byte as a writer that ignored the specification would write it: the builder
+/// lays the slide out as JPEG, and the tile table is appended with `value`.
+std::vector<BYTE> slide_with_encoding(std::uint8_t value) {
+    BuilderTileTableInfo grid;
+    grid.encoding      = static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_JPEG);
+    grid.format        = FORMAT_R8G8B8A8;
+    grid.extent.width  = 256;
+    grid.extent.height = 256;
+    grid.extent.layers = {LayerExtent{.xTiles = 1, .yTiles = 1, .scale = 1.0f}};
+    const Builder builder = Builder::create({.capacity = Size{1} << 20});
+    builder.set_tile_table(grid);
+    const std::vector<BYTE> stream(32, 0xCD);   // contents are not IFE's business
+    builder.append_tile(0, 0, stream.data(), stream.size());
+    const Offset tiles_at   = builder->append(b::TileOffsetsCreateInfo{.entries = builder.tile_offsets()});
+    const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{
+        .entries = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f, .Z_PLANES = 0}}});
+    const Offset table_at = builder->append(b::TileTableCreateInfo{
+        .ENCODING             = static_cast<k::TileEncodings>(value),
+        .FORMAT               = static_cast<k::PixelFormats>(grid.format),
+        .TILE_OFFSETS_OFFSET  = tiles_at,
+        .LAYER_EXTENTS_OFFSET = extents_at,
+        .X_EXTENT             = grid.extent.width,
+        .Y_EXTENT             = grid.extent.height,
+        .TILE_LENGTH          = 256});
+    const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
+    builder.finalize({.tileTable = table_at, .metadata = metadata_at});
+    return {builder->base(), builder->base() + builder.head()};
 }
 
 }  // namespace
@@ -225,6 +257,31 @@ int main() {
         Span stream;
         IFE_CHECK(fails_with(reader.tile(0, 0, stream), FileError::BAD_VALIDATION, where));
         IFE_CHECK(fails_with(reader.image("label", stream), FileError::BAD_VALIDATION, where));
+    }
+
+    // ---- an undefined tile encoding: CONFORMANCE, with the value ----------- //
+    // RTM Api_05 (BL-11, decided 2026-11-29): 0 is TILE_ENCODING_UNDEFINED, an
+    // invalid encoding, and 4, 5 and every other value tile_encodings does not
+    // list are undefined as 0 is, so each entry point refuses the tile table
+    // naming the value it holds.
+    for (const std::uint8_t undefined : {std::uint8_t{0}, std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
+        const std::vector<BYTE> bytes = slide_with_encoding(undefined);
+        const FileAccessInfo    at{bytes.data(), bytes.size()};
+        const std::string       named = "TILE_TABLE.ENCODING " + std::to_string(undefined);
+        IFE_CHECK(fails_with(validate_file_structure(at), FileError::CONFORMANCE, named));
+        Abstraction::File file;
+        IFE_CHECK(fails_with(abstract_file_structure(at, file), FileError::CONFORMANCE, named));
+        const Abstraction::File* lifted = nullptr;
+        IFE_CHECK(fails_with(Parser(at).abstraction(lifted), FileError::CONFORMANCE, named));
+    }
+    {
+        // The same slide with a defined encoding reads through every entry point.
+        const std::vector<BYTE> jpeg = slide_with_encoding(static_cast<std::uint8_t>(k::TileEncodings::TILE_ENCODING_JPEG));
+        const FileAccessInfo    at{jpeg.data(), jpeg.size()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        Abstraction::File file;
+        IFE_CHECK(abstract_file_structure(at, file).succeeded());
+        IFE_CHECK(file.tileTable.encoding == static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_JPEG));
     }
 
     // ---- a path that cannot be mapped: the path, in the message ------------ //

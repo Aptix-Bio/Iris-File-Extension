@@ -137,7 +137,7 @@ void test_attached_enforces_enum_membership() {
     g_diagnostic.clear();
 
     // A value in the field's width but not in its declared domain. 4 and 5 are
-    // unassigned since the GPU block encodings left the specification (BL-11,
+    // undefined since the GPU block encodings left the specification (BL-11,
     // decided 2026-11-28; RTM Validate_01), so they are refused as 200 is, and
     // the generated member_name names none of the three.
     b::TileTableCreateInfo table{};
