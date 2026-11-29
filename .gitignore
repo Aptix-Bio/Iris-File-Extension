@@ -9,8 +9,9 @@
 
 # The generated C++ layer and documents at the repository root, where the
 # generator wrote them before R-7 moved its output into the build tree
-# (build/generated_source/, build/generated_docs/): release artefacts, never
-# sources. ife_generated_out_of_source still fails while either folder exists
+# (build/generated_source/, build/generated_docs/): every configure
+# regenerates them there, and release.yml packs them into its generated-source
+# archive. ife_generated_out_of_source still fails while either folder exists
 # in the source tree, so a tool writing here is caught.
 /generated_source/
 /generated_docs/

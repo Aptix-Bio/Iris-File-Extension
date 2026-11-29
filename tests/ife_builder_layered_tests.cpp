@@ -662,14 +662,12 @@ int main() {
     }
 
     // ---- (k) TILE_TABLE ends at TILE_LENGTH --------------------------- //
-    // Decided 2026-11-29 (BL-11): MIP_LEVELS served only the GPU block
-    // encodings and left the draft 1.1 group with them, so the 1.1 block is
-    // the 44 bytes 1.0 defines plus TILE_LENGTH's two.
-    {
-        constexpr std::size_t TILE_TABLE_V1_1_BYTES = 46;
-        IFE_CHECK(b::TILE_TABLE::header_size == TILE_TABLE_V1_1_BYTES);
-        IFE_CHECK(b::TILE_TABLE::header_size_v1_0 + sizeof(uint16_t) == TILE_TABLE_V1_1_BYTES);
-    }
+    // Decided 2026-11-29 (BL-11; RTM Wire_04): MIP_LEVELS served only the GPU
+    // block encodings and left the draft 1.1 group with them, so the 1.1 block
+    // is the bytes 1.0 defines plus TILE_LENGTH's two. Both sizes are the
+    // generator's, so a later version that appends to TILE_TABLE leaves this
+    // check on 1.1 standing.
+    IFE_CHECK(b::TILE_TABLE::header_size_v1_1 == b::TILE_TABLE::header_size_v1_0 + sizeof(uint16_t));
 
     if (g_failures == 0) std::printf("ife_builder_layered_tests: PASS\n");
     return g_failures == 0 ? 0 : 1;
