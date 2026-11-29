@@ -260,11 +260,12 @@ int main() {
     }
 
     // ---- an undefined tile encoding: CONFORMANCE, with the value ----------- //
-    // RTM Api_05 (BL-11, decided 2026-11-29): 0 is TILE_ENCODING_UNDEFINED, an
+    // BL-11, decided 2026-11-29 (RTM Api_05): TILE_ENCODING_UNDEFINED is an
     // invalid encoding, and 4, 5 and every other value tile_encodings does not
-    // list are undefined as 0 is, so each entry point refuses the tile table
-    // naming the value it holds.
-    for (const std::uint8_t undefined : {std::uint8_t{0}, std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
+    // list are undefined as it is, so in a file of a version this build
+    // implements each entry point refuses the tile table naming the value.
+    constexpr auto UNDEFINED = static_cast<std::uint8_t>(k::TileEncodings::TILE_ENCODING_UNDEFINED);
+    for (const std::uint8_t undefined : {UNDEFINED, std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
         const std::vector<BYTE> bytes = slide_with_encoding(undefined);
         const FileAccessInfo    at{bytes.data(), bytes.size()};
         const std::string       named = "TILE_TABLE.ENCODING " + std::to_string(undefined);
@@ -282,6 +283,20 @@ int main() {
         Abstraction::File file;
         IFE_CHECK(abstract_file_structure(at, file).succeeded());
         IFE_CHECK(file.tileTable.encoding == static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_JPEG));
+    }
+    {
+        // A file of a newer minor version may assign a value this build does
+        // not list, and the specification's version gating reads such a file to
+        // the extent of what this build knows, so the tile table reads with
+        // its encoding handed to the caller, whose decoder may refuse it.
+        std::vector<BYTE> newer = slide_with_encoding(4);
+        ::Iris::File::store<std::uint16_t>(newer.data() + b::FILE_HEADER::offset::EXTENSION_MINOR,
+                                           static_cast<std::uint16_t>(::Iris::File::IFE_SCHEMA_VERSION_MINOR + 1));
+        const FileAccessInfo at{newer.data(), newer.size()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        Abstraction::File file;
+        IFE_CHECK(abstract_file_structure(at, file).succeeded());
+        IFE_CHECK(static_cast<unsigned>(file.tileTable.encoding) == 4u);
     }
 
     // ---- a path that cannot be mapped: the path, in the message ------------ //
