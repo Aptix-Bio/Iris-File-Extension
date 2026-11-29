@@ -31,9 +31,8 @@
  *     its encoding; a second stream, an undefined encoding, an empty stream,
  *     a METADATA naming another offset, and a stream after METADATA are each
  *     refused by name and write nothing.
- *   - TILE_TABLE.MIP_LEVELS is reserved (decided 2026-11-28): a slide whose
- *     tile table holds any value there validates and reads back its tiles,
- *     since a reader ignores the field.
+ *   - TILE_TABLE is 46 bytes at 1.1 (decided 2026-11-29): MIP_LEVELS left the
+ *     draft group, so TILE_LENGTH is its last field.
  *
  * Self-contained (no framework). Non-zero exit on failure.
  */
@@ -160,11 +159,8 @@ struct Placed { Offset table, metadata, icc, images, attributes; };
 
 /// Compose the tile table from the Builder's placements: the tile offsets,
 /// the layer extents, then the TILE_TABLE block naming both. Returns the
-/// TILE_TABLE's offset. `mip_levels` is TILE_TABLE.MIP_LEVELS, reserved: a
-/// writer stores zero, and a test stores another value to show a reader
-/// ignores it.
-Offset write_tile_table(const Builder& builder, const BuilderTileTableInfo& grid,
-                        uint16_t mip_levels = 0) {
+/// TILE_TABLE's offset.
+Offset write_tile_table(const Builder& builder, const BuilderTileTableInfo& grid) {
     const auto tiles  = builder.tile_offsets();
     // The grid is the caller's; normalise the plane counts as set_tile_table does.
     const auto planes = grid.planes.empty()
@@ -185,8 +181,7 @@ Offset write_tile_table(const Builder& builder, const BuilderTileTableInfo& grid
         .LAYER_EXTENTS_OFFSET = extents_at,
         .X_EXTENT             = grid.extent.width,
         .Y_EXTENT             = grid.extent.height,
-        .TILE_LENGTH          = grid.tileLength,
-        .MIP_LEVELS           = mip_levels});
+        .TILE_LENGTH          = grid.tileLength});
 }
 
 /// Place everything after the tiles and seal. `metadata_first` reserves the
@@ -666,26 +661,14 @@ int main() {
                   std::memcmp(at.file_ptr + file.clinicalOffset, json, fhir.size()) == 0);
     }
 
-    // ---- (k) MIP_LEVELS is reserved: a reader ignores it ------------------- //
-    // Decided 2026-11-28 (BL-11): no tile encoding the specification defines
-    // carries mip levels, so TILE_TABLE.MIP_LEVELS keeps its two bytes and
-    // means nothing until a later design decides its use. A writer stores
-    // zero; whatever a file holds there, it validates and its tiles read back.
-    // This records the behaviour every encoding but the two removed ones
-    // already had, so it was never red.
+    // ---- (k) TILE_TABLE ends at TILE_LENGTH --------------------------- //
+    // Decided 2026-11-29 (BL-11): MIP_LEVELS served only the GPU block
+    // encodings and left the draft 1.1 group with them, so the 1.1 block is
+    // the 44 bytes 1.0 defines plus TILE_LENGTH's two.
     {
-        for (const uint16_t levels : {uint16_t{0}, uint16_t{8}, uint16_t{0xFFFF}}) {
-            const BuilderTileTableInfo grid = two_layers();
-            const Builder builder = Builder::create({.capacity = 1ULL << 20});
-            builder.set_tile_table(grid);
-            append_all(builder, 2);
-            const Offset table_at    = write_tile_table(builder, grid, levels);
-            const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
-            builder.finalize({.tileTable = table_at, .metadata = metadata_at});
-            const FileAccessInfo at{builder->base(), builder.head()};
-            IFE_CHECK(validate_file_structure(at).succeeded());
-            check_tiles(at, parsed(Parser(at)));
-        }
+        constexpr std::size_t TILE_TABLE_V1_1_BYTES = 46;
+        IFE_CHECK(b::TILE_TABLE::header_size == TILE_TABLE_V1_1_BYTES);
+        IFE_CHECK(b::TILE_TABLE::header_size_v1_0 + sizeof(uint16_t) == TILE_TABLE_V1_1_BYTES);
     }
 
     if (g_failures == 0) std::printf("ife_builder_layered_tests: PASS\n");

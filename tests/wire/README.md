@@ -62,8 +62,12 @@ corpus of slides, and the hosted conformance fixtures carry
 the removal against the earlier witness ("DELETED
 enums.tile_encodings.members.TILE_ENCODING_UASTC"), and the refresh tool
 records no break, so the two witness keys were deleted by hand in the same
-change. `TILE_TABLE.MIP_LEVELS`, added for those encodings, keeps its name,
-type, width and offset, and its witness entry is unchanged.
+change. `TILE_TABLE.MIP_LEVELS`, added for those encodings, leaves the draft
+1.1 group too (decided 2026-11-29), on the same ground and with the same
+sanction: no file outside the hosted conformance fixtures carries it, and
+those are regenerated. `--validate` refuses the removal against the earlier
+witness, so its witness entry was deleted by hand in the same change, and the
+1.1 TILE_TABLE shrinks from 48 to 46 bytes.
 
 A fixed-location block's size grows by an appended version group and is not a
 break, decided 2026-11-28 (D33). `FILE_HEADER.from_sof` went from 38 to 46
