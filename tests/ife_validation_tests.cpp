@@ -138,8 +138,8 @@ void test_attached_enforces_enum_membership() {
 
     // A value in the field's width but not in its declared domain. 4 and 5 are
     // unassigned since the GPU block encodings left the specification (BL-11,
-    // decided 2026-11-28), so they are refused as 200 is, and the generated
-    // member_name names none of the three.
+    // decided 2026-11-28; RTM Validate_01), so they are refused as 200 is, and
+    // the generated member_name names none of the three.
     b::TileTableCreateInfo table{};
     table.FORMAT = k::PixelFormats::FORMAT_R8G8B8A8;
     for (const std::uint8_t undefined : {std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
