@@ -1249,14 +1249,11 @@ void test_packed_fields_refuse_values_too_wide() {
 
 // The tile encoding is opaque data to this layer — the codec is Iris-Slide's
 // business — so every declared value must store and read back identically.
-// The snapshot and every fixture write JPEG; TILE_ENCODING_AV1,
-// TILE_ENCODING_UASTC and TILE_ENCODING_XUASTC never appear in committed
-// bytes, and a reader that mishandled one would pass every other test.
-// Regression: the generated store/read path for each non-JPEG value.
+// The snapshot and every fixture write JPEG; TILE_ENCODING_AV1 never appears
+// in committed bytes, and a reader that mishandled it would pass every other
+// test. Regression: the generated store/read path for each non-JPEG value.
 void test_non_jpeg_tile_encodings_round_trip() {
-    for (const auto encoding : {k::TileEncodings::TILE_ENCODING_AV1,
-                                k::TileEncodings::TILE_ENCODING_UASTC,
-                                k::TileEncodings::TILE_ENCODING_XUASTC}) {
+    for (const auto encoding : {k::TileEncodings::TILE_ENCODING_AV1}) {
         // header_size, not header_size_v1_0: the handle's __size is the buffer
         // length, and fits() requires the newest header (48 B with TILE_LENGTH and MIP_LEVELS).
         std::vector<BYTE> f(b::TILE_TABLE::header_size, 0);

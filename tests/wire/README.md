@@ -47,6 +47,24 @@ tool has no path that records a break, by design, so the one witness key was
 renamed by hand in the same change; the value, 3, is unchanged, and
 `--validate` passes against it.
 
+A third deliberate break, decided 2026-11-28 (BL-11): `tile_encodings` loses
+`TILE_ENCODING_UASTC` (4) and `TILE_ENCODING_XUASTC` (5), the two GPU
+block-compressed members of the draft 1.1 group, and both values become
+unassigned, so a reader refuses either as it refuses any value the
+specification does not define. No file stores a GPU block encoding, since
+neither reaches JPEG's size at the same quality on tissue. The members are
+removed instead of deprecated because no file carries either value for a
+`deprecated` mark to keep readable. It is a reviewed wire correction that the
+code owner sanctioned as an exception to append-only (D2) and to the review
+rubric's SpecLedger item, on the same ground as D26: IFE has no deployed
+corpus of slides, and the hosted conformance fixtures carry
+`TILE_ENCODING_JPEG` and `TILE_ENCODING_IRIS` tiles only. `--validate` refuses
+the removal against the earlier witness ("DELETED
+enums.tile_encodings.members.TILE_ENCODING_UASTC"), and the refresh tool
+records no break, so the two witness keys were deleted by hand in the same
+change. `TILE_TABLE.MIP_LEVELS`, added for those encodings, keeps its name,
+type, width and offset, and its witness entry is unchanged.
+
 A fixed-location block's size grows by an appended version group and is not a
 break, decided 2026-11-28 (D33). `FILE_HEADER.from_sof` went from 38 to 46
 when the 1.1 group gained `SUMMARY_OFFSET` (D32): every field 1.0 defines
