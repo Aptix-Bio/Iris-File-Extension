@@ -431,11 +431,6 @@ include::{generated}/constants/pixel_formats.adoc[]
 * TILE_LENGTH *shall* encode the edge length in pixels of the square tiles the
   slide is divided into. A value of zero, and the field's absence in a file
   written under IFE version 1.0, *shall* both denote 256.
-* MIP_LEVELS is reserved while a later design decides its use (decided
-  2026-11-28). It was added to record the number of mip levels every tile
-  byte-stream of the slide carries, and no tile encoding this specification
-  defines carries mip levels, so it carries no meaning: encoders *shall* write
-  zero, and decoders *shall* ignore it.
 
 [[ife-tile-length]]
 ===== Tile Length

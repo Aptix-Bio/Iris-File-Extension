@@ -159,8 +159,6 @@ void test_v1_bytes_read_through_generated_layer(const std::vector<BYTE>& f,
     // Nothing reports an error. That is why the version comes from the file,
     // and why nothing else in this test hangs off `newest`.
     IFE_CHECK(root.tile_table_offset().tile_length() == std::nullopt);
-    // MIP_LEVELS (1.1, reserved since 2026-11-28) is absent the same way.
-    IFE_CHECK(root.tile_table_offset().mip_levels() == std::nullopt);
     IFE_CHECK(newest.tile_table_offset().tile_length() != std::nullopt);
     IFE_CHECK(newest.tile_table_offset().tile_length().value() ==
               static_cast<std::uint16_t>(EXTENTS_AT));

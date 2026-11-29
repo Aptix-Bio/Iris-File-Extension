@@ -161,20 +161,21 @@ Reading the same fields on the 1.0 witness returns **absent** for every one of
 them, which is the version gate working on real bytes rather than on the
 synthetic 200.0 fixture.
 
-Still uncovered: tile encodings other than JPEG, `clinical_encodings`
-values beyond `CLINICAL_HL7_V2`, and `TILE_TABLE.MIP_LEVELS` above zero
-(1.1). The field is reserved (decided 2026-11-28): writers write zero, as the
-witness does, and readers ignore it, so a nonzero value is pinned in memory
-by `ife_builder_layered_tests` instead. Appending
-it to the draft 1.1 group lengthened TILE_TABLE from 46 to 48 bytes, so
-both 1.1 fixtures were regenerated with `ife_corpus_writer_11` (834 and 844
-bytes) and re-pinned. Appending `FILE_HEADER.SUMMARY_OFFSET` to the 1.1 group
-lengthened the header from 38 to 46 bytes, and the witness gained a
-`FILE_SUMMARY` block right after it (D32), so both were regenerated again (932
-and 942 bytes) and re-pinned on 2026-11-28. They are hosted under
-`spec-validation/v2/`, a new object name, and the replaced bytes stay at their
-old URLs, so the digest every earlier commit pins keeps resolving; a fixture
-regenerated later takes a new prefix the same way.
+Still uncovered: tile encodings other than JPEG, and `clinical_encodings`
+values beyond `CLINICAL_HL7_V2`.
+
+The two 1.1 fixtures are 930 and 940 bytes, hosted under
+`spec-validation/v3/` since 2026-11-29. Their history, superseded at each
+step: appending `TILE_TABLE.MIP_LEVELS` to the draft 1.1 group lengthened
+TILE_TABLE from 46 to 48 bytes, so both were regenerated with
+`ife_corpus_writer_11` (834 and 844 bytes). Appending
+`FILE_HEADER.SUMMARY_OFFSET` lengthened the header from 38 to 46 bytes, and
+the witness gained a `FILE_SUMMARY` block right after it (D32), so both were
+regenerated again (932 and 942 bytes, `spec-validation/v2/`, 2026-11-28).
+`TILE_TABLE.MIP_LEVELS` then left the draft 1.1 group, shortening TILE_TABLE
+to 46 bytes, so both were regenerated a third time. Each regeneration takes a
+new object prefix, and the replaced bytes stay at their old URLs, so the
+digest every earlier commit pins keeps resolving.
 
 Two things need no fixture. Slides over 4 GiB are covered by
 `ife_large_file_tests` (a 4.00 GiB sparse file, 28 KiB actually allocated), and

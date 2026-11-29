@@ -275,11 +275,6 @@
               "name": "TILE_LENGTH",
               "type": "u16",
               "description": "Edge length in pixels of the square tiles this slide is divided into. Zero, and absence in a file written under IFE version 1.0, both denote the default of 256. Encoders are recommended to use 256."
-            },
-            {
-              "name": "MIP_LEVELS",
-              "type": "u16",
-              "description": "Reserved while a later design decides its use (decided 2026-11-28). It was added to record, once for the slide, the number of mip levels every tile byte-stream carries; no tile encoding this specification defines carries mip levels, so the field carries no meaning: writers shall write zero and readers shall ignore it. Its two bytes stay in the 1.1 group, so the TILE_TABLE layout, and every file written to the draft, is unchanged."
             }
           ]
         }
