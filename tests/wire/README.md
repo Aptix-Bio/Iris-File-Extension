@@ -50,9 +50,10 @@ renamed by hand in the same change; the value, 3, is unchanged, and
 A third deliberate break, decided 2026-11-28 (BL-11): `tile_encodings` loses
 `TILE_ENCODING_UASTC` (4) and `TILE_ENCODING_XUASTC` (5), the two GPU
 block-compressed members of the draft 1.1 group, and both values become
-unassigned, so a reader refuses either as it refuses any value the
-specification does not define. No file stores a GPU block encoding, since
-neither reaches JPEG's size at the same quality on tissue. The members are
+unassigned: a writer stores neither, and a file whose tile table declares
+either does not conform, which IFE's conformance layer checks at `store()`.
+No file stores a GPU block encoding, since neither reaches JPEG's size at
+the same quality on tissue. The members are
 removed instead of deprecated because no file carries either value for a
 `deprecated` mark to keep readable. It is a reviewed wire correction that the
 code owner sanctioned as an exception to append-only (D2) and to the review
