@@ -161,7 +161,7 @@
   },
   "// MARK: - CONTENT ENUMERATIONS": "Value domains for block fields describing slide content: codecs, pixel layout, metadata standards, annotation and image kinds.",
   "tile_encodings": {
-    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Values 4 and 5 are unassigned: a draft of 1.1 assigned them to GPU block-compressed tiles, which were removed on 2026-11-28 because neither reaches JPEG's size at the same quality on tissue. A writer shall not store either, and a file whose tile table declares either does not conform to this specification.",
+    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Values 4 and 5 are undefined, as 0 is, and stay free for a later encoding: a draft of 1.1 assigned them to GPU block-compressed tiles, which were removed on 2026-11-28 because neither reaches JPEG's size at the same quality on tissue. Every value this table does not list is undefined in the same way, an invalid encoding: a writer shall not store one, and a reader shall refuse a tile table that declares one, naming the value.",
     "underlying_type": "u8",
     "ife_version": {
       "1.0": {

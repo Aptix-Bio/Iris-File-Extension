@@ -414,7 +414,9 @@ the file header, one dependent request at a time.
 include::{generated}/layout/TILE_TABLE.adoc[]
 
 * ENCODING *shall* be one of the tile encoding values below, excluding the
-  undefined value (0).
+  undefined value (0). Every value the table does not list, 4 and 5 among them,
+  is undefined as 0 is, an invalid encoding. A reader *shall* refuse a tile
+  table whose ENCODING is undefined, naming the value.
 +
 include::{generated}/constants/tile_encodings.adoc[]
 * FORMAT *should* describe the pixel channel ordering and bits per channel;

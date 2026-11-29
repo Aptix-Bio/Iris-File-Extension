@@ -461,6 +461,19 @@ std::string annotation_groups_error(const b::METADATA& __metadata) {
     return walk_annotation_groups(sizes, blob, [](std::string_view, Size, std::uint32_t) {});
 }
 
+/// Why the tile table's ENCODING cannot be read, or an empty string. 0 is
+/// TILE_ENCODING_UNDEFINED, an invalid encoding, and every value tile_encodings
+/// does not list, 4 and 5 among them, is undefined as 0 is (decided 2026-11-29,
+/// so no value a reader meets is left without a meaning); a reader refuses each,
+/// naming the value it holds.
+// RTM Api_05
+std::string tile_encoding_error(const b::TILE_TABLE& table) {
+    const k::TileEncodings encoding = table.encoding();
+    if (encoding != k::TileEncodings::TILE_ENCODING_UNDEFINED && !k::member_name(encoding).empty()) return {};
+    return "TILE_TABLE.ENCODING " + std::to_string(static_cast<unsigned>(encoding)) +
+           " is undefined, an invalid tile encoding";
+}
+
 }  // namespace
 
 // MARK: - Entry points
@@ -488,6 +501,8 @@ Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept
         const std::string tiles = walk_tile_entries(header, __info.file_size,
                                                     [](std::uint32_t, std::uint64_t, Offset, std::uint32_t) {});
         if (!tiles.empty()) return failure(FileError::BAD_TILE_ENTRY, tiles);
+        if (const std::string encoding = tile_encoding_error(header.tile_table_offset()); !encoding.empty())
+            return failure(FileError::CONFORMANCE, encoding);
 
         const auto metadata = header.metadata_offset();
         if (!metadata) return to_result(metadata.validate());
@@ -524,6 +539,8 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
     // ---- tile table ------------------------------------------------------ //
     const auto table = header.tile_table_offset();
     if (!table) fail(table.validate());
+    if (const std::string encoding = tile_encoding_error(table); !encoding.empty())
+        throw Failure(FileError::CONFORMANCE, encoding);
 
     abstraction.tileTable.encoding      = static_cast<Encoding>(table.encoding());
     abstraction.tileTable.format        = static_cast<Format>(table.format());
