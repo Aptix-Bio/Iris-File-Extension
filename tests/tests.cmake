@@ -346,8 +346,8 @@ if(IFE_BUILD_TESTS)
 
     # No exception crosses the public read API (R-8): every entry point is
     # noexcept and returns a Result, its value written through a reference; a
-    # damaged block, a bad MIP_LEVELS, a missing tile and a missing label each
-    # come back as a failure naming the offending value.
+    # damaged block, a missing tile and a missing label each come back as a
+    # failure naming the offending value.
     add_executable(
         ife_boundary_results_tests
         ${PROJECT_SOURCE_DIR}/tests/ife_boundary_results_tests.cpp

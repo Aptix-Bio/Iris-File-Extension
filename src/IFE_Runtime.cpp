@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <limits>
 #include <optional>
 #include <set>
 #include <source_location>
@@ -449,51 +448,6 @@ std::uint16_t tile_length(const b::TILE_TABLE& table) {
     const std::uint16_t stored = table.tile_length().value_or(0);
     return stored != 0 ? stored : default_length;
 }
-/// The edge of one UASTC LDR 4x4 block: no mip level may be smaller.
-constexpr std::uint16_t UASTC_BLOCK_EDGE = 4;
-
-/// The number of mip levels every tile byte-stream of the slide carries, at
-/// least one (spec, Mip Levels of Block-Compressed Tiles; decided 2026-11-25).
-/// TILE_TABLE.MIP_LEVELS is read under the block-compressed encodings alone,
-/// where zero and absence both mean level 0 alone; under every other
-/// encoding the field carries no meaning and is not read. The switch has no
-/// `default:`, so a new encoding fails -Wswitch here until it is placed.
-std::uint16_t mip_levels(const b::TILE_TABLE& table) noexcept {
-    switch (table.encoding()) {
-        case k::TileEncodings::TILE_ENCODING_UASTC:
-        case k::TileEncodings::TILE_ENCODING_XUASTC:
-            return std::max<std::uint16_t>(table.mip_levels().value_or(0), 1);
-        case k::TileEncodings::TILE_ENCODING_UNDEFINED:
-        case k::TileEncodings::TILE_ENCODING_IRIS:
-        case k::TileEncodings::TILE_ENCODING_JPEG:
-        case k::TileEncodings::TILE_ENCODING_AV1:
-            return 1;
-    }
-    return 1;   // an undeclared ENCODING, which the conformance layer refuses
-}
-
-/// Why the tile table's mip-level count cannot be read, or an empty string.
-/// Under TILE_ENCODING_UASTC the coarsest level, TILE_LENGTH >> (levels - 1)
-/// pixels, is at least one block; under TILE_ENCODING_XUASTC there is one
-/// level, because an XUASTC LDR bitstream records no total length by which
-/// concatenated levels could be split.
-///
-/// Preconditions: the tile table validated; `length` is its tile_length().
-std::string mip_levels_error(const b::TILE_TABLE& table, std::uint16_t length) {
-    const std::uint16_t levels = mip_levels(table);
-    if (levels == 1) return {};
-    const std::string named = "TILE_TABLE.MIP_LEVELS " + std::to_string(levels);
-    if (table.encoding() == k::TileEncodings::TILE_ENCODING_XUASTC)
-        return named + " under TILE_ENCODING_XUASTC, which carries level 0 alone";
-    // A u16 edge shifted by its own width or more is zero, below any block.
-    const unsigned coarsest = levels - 1u;
-    if (coarsest >= std::numeric_limits<std::uint16_t>::digits ||
-        (length >> coarsest) < UASTC_BLOCK_EDGE)
-        return named + " makes the coarsest level of a " + std::to_string(length) +
-               "-pixel tile smaller than one " + std::to_string(UASTC_BLOCK_EDGE) +
-               "-pixel UASTC block";
-    return {};
-}
 
 /// validate_file_structure's view of the annotation groups. validate_deep has
 /// already vouched for every block it reaches, so a slot that does not validate
@@ -505,6 +459,22 @@ std::string annotation_groups_error(const b::METADATA& __metadata) {
     const auto blob  = annotations.group_bytes_offset();
     if (!sizes || !blob) return {};
     return walk_annotation_groups(sizes, blob, [](std::string_view, Size, std::uint32_t) {});
+}
+
+/// Why the tile table's ENCODING cannot be read, or an empty string (BL-11,
+/// RTM Api_05). TILE_ENCODING_UNDEFINED is an invalid encoding, and every value
+/// tile_encodings does not list, 4 and 5 among them, is undefined as it is
+/// (decided 2026-11-29, so no value a reader meets is left without a meaning);
+/// a reader refuses each, naming the value it holds. A file newer than this
+/// build may assign a value this build does not list, and the specification's
+/// version gating reads such a file to the extent of what this build knows, so
+/// @p file_version above VERSION_WRITTEN leaves the encoding to the decoder.
+std::string tile_encoding_error(const b::TILE_TABLE& table, std::uint32_t file_version) {
+    if (file_version > b::VERSION_WRITTEN) return {};
+    const k::TileEncodings encoding = table.encoding();
+    if (encoding != k::TileEncodings::TILE_ENCODING_UNDEFINED && !k::member_name(encoding).empty()) return {};
+    return "TILE_TABLE.ENCODING " + std::to_string(static_cast<unsigned>(encoding)) +
+           " is undefined, an invalid tile encoding";
 }
 
 }  // namespace
@@ -534,9 +504,10 @@ Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept
         const std::string tiles = walk_tile_entries(header, __info.file_size,
                                                     [](std::uint32_t, std::uint64_t, Offset, std::uint32_t) {});
         if (!tiles.empty()) return failure(FileError::BAD_TILE_ENTRY, tiles);
-        const auto table = header.tile_table_offset();
-        if (const std::string mips = mip_levels_error(table, tile_length(table)); !mips.empty())
-            return failure(FileError::CONFORMANCE, mips);
+        const std::uint32_t version =
+            ::Iris::File::primitives::compose_version(header.extension_major(), header.extension_minor());
+        if (const std::string encoding = tile_encoding_error(header.tile_table_offset(), version); !encoding.empty())
+            return failure(FileError::CONFORMANCE, encoding);
 
         const auto metadata = header.metadata_offset();
         if (!metadata) return to_result(metadata.validate());
@@ -573,6 +544,8 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
     // ---- tile table ------------------------------------------------------ //
     const auto table = header.tile_table_offset();
     if (!table) fail(table.validate());
+    if (const std::string encoding = tile_encoding_error(table, abstraction.header.extVersion); !encoding.empty())
+        throw Failure(FileError::CONFORMANCE, encoding);
 
     abstraction.tileTable.encoding      = static_cast<Encoding>(table.encoding());
     abstraction.tileTable.format        = static_cast<Format>(table.format());
@@ -583,9 +556,6 @@ Abstraction::File lift_file_structure(const FileAccessInfo& __info) {
     // there is; it does not make the caller decode the two ways the file can
     // say "256".
     abstraction.tileTable.tileLength = tile_length(table);
-    if (const std::string mips = mip_levels_error(table, abstraction.tileTable.tileLength); !mips.empty())
-        throw Failure(FileError::CONFORMANCE, mips);
-    abstraction.tileTable.mipLevels = mip_levels(table);
 
     const auto extents = table.layer_extents_offset();
     if (!extents) fail(extents.validate());

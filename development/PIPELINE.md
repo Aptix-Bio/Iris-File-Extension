@@ -46,8 +46,9 @@ flowchart LR
    an appended group; a block whose payload follows its header gains no header
    field after its first version, since that moves every older reader's
    payload (D33). A task that seems to need
-   breaking a shipped fact is a task written wrong; the two owner decisions
-   that broke one are recorded in `tests/wire/README.md` (the latest, D26).
+   breaking a shipped fact is a task written wrong; the three owner decisions
+   that broke one are recorded in `tests/wire/README.md` (the latest, BL-11,
+   which removed tile encodings 4 and 5).
 4. **Every test is registered in both build systems**, `tests/tests.cmake` and
    `tests/tests.bzl`. A defect reachable through only one build system is
    invisible; FastFHIR shipped a recovery engine Bazel was not compiling.

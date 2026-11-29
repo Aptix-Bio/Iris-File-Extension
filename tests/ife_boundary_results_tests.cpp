@@ -11,9 +11,9 @@
  *      fails the build here.
  *   2. Each failure the read path meets comes back as a failure Result under
  *      `Domain::IRIS_FILE_EXTENSION` with its `FileError` and the offending
- *      value in its message: a damaged block, a TILE_TABLE.MIP_LEVELS the tile
- *      cannot hold, a tile the slide does not have, a label no image carries,
- *      a path that cannot be mapped, bytes too few to hold a header.
+ *      value in its message: a damaged block, a tile the slide does not have,
+ *      a label no image carries, a path that cannot be mapped, bytes too few
+ *      to hold a header.
  *   3. The output is written only on success: a failed call leaves it as the
  *      caller had it.
  *   4. A Parser whose lift failed fails again on the next call, instead of
@@ -49,7 +49,6 @@
 
 using namespace Iris;
 using namespace Iris::File;
-
 namespace b = ::Iris::File::blocks;
 namespace k = ::Iris::File::constants;
 
@@ -127,10 +126,12 @@ bool fails_with(const Result& result, FileError code, const std::string& value) 
            result.code_as<FileError>() == code && named;
 }
 
-/// A one-tile UASTC slide whose TILE_TABLE declares `levels` mip levels.
-std::vector<BYTE> uastc_slide(std::uint16_t levels) {
+/// A one-tile slide whose TILE_TABLE.ENCODING holds `value`, written byte for
+/// byte as a writer that ignored the specification would write it: the builder
+/// lays the slide out as JPEG, and the tile table is appended with `value`.
+std::vector<BYTE> slide_with_encoding(std::uint8_t value) {
     BuilderTileTableInfo grid;
-    grid.encoding      = static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_UASTC);
+    grid.encoding      = static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_JPEG);
     grid.format        = FORMAT_R8G8B8A8;
     grid.extent.width  = 256;
     grid.extent.height = 256;
@@ -143,14 +144,13 @@ std::vector<BYTE> uastc_slide(std::uint16_t levels) {
     const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{
         .entries = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f, .Z_PLANES = 0}}});
     const Offset table_at = builder->append(b::TileTableCreateInfo{
-        .ENCODING             = k::TileEncodings::TILE_ENCODING_UASTC,
+        .ENCODING             = static_cast<k::TileEncodings>(value),
         .FORMAT               = static_cast<k::PixelFormats>(grid.format),
         .TILE_OFFSETS_OFFSET  = tiles_at,
         .LAYER_EXTENTS_OFFSET = extents_at,
         .X_EXTENT             = grid.extent.width,
         .Y_EXTENT             = grid.extent.height,
-        .TILE_LENGTH          = 256,
-        .MIP_LEVELS           = levels});
+        .TILE_LENGTH          = 256});
     const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
     builder.finalize({.tileTable = table_at, .metadata = metadata_at});
     return {builder->base(), builder->base() + builder.head()};
@@ -259,19 +259,44 @@ int main() {
         IFE_CHECK(fails_with(reader.image("label", stream), FileError::BAD_VALIDATION, where));
     }
 
-    // ---- a MIP_LEVELS the tile cannot hold: CONFORMANCE, with the count ----- //
-    {
-        const std::vector<BYTE> eight = uastc_slide(8);   // 256 px holds 7 levels, down to 4 px
-        const FileAccessInfo    at{eight.data(), eight.size()};
-        IFE_CHECK(fails_with(validate_file_structure(at), FileError::CONFORMANCE, "MIP_LEVELS 8"));
+    // ---- an undefined tile encoding: CONFORMANCE, with the value ----------- //
+    // BL-11, decided 2026-11-29 (RTM Api_05): TILE_ENCODING_UNDEFINED is an
+    // invalid encoding, and 4, 5 and every other value tile_encodings does not
+    // list are undefined as it is, so in a file of a version this build
+    // implements each entry point refuses the tile table naming the value.
+    constexpr auto UNDEFINED = static_cast<std::uint8_t>(k::TileEncodings::TILE_ENCODING_UNDEFINED);
+    for (const std::uint8_t undefined : {UNDEFINED, std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{200}}) {
+        const std::vector<BYTE> bytes = slide_with_encoding(undefined);
+        const FileAccessInfo    at{bytes.data(), bytes.size()};
+        const std::string       named = "TILE_TABLE.ENCODING " + std::to_string(undefined);
+        IFE_CHECK(fails_with(validate_file_structure(at), FileError::CONFORMANCE, named));
         Abstraction::File file;
-        IFE_CHECK(fails_with(abstract_file_structure(at, file), FileError::CONFORMANCE, "MIP_LEVELS 8"));
+        IFE_CHECK(fails_with(abstract_file_structure(at, file), FileError::CONFORMANCE, named));
         const Abstraction::File* lifted = nullptr;
-        IFE_CHECK(fails_with(Parser(at).abstraction(lifted), FileError::CONFORMANCE, "MIP_LEVELS 8"));
-
-        const std::vector<BYTE> seven = uastc_slide(7);
-        IFE_CHECK(abstract_file_structure({seven.data(), seven.size()}, file).succeeded());
-        IFE_CHECK(file.tileTable.mipLevels == 7);
+        IFE_CHECK(fails_with(Parser(at).abstraction(lifted), FileError::CONFORMANCE, named));
+    }
+    {
+        // The same slide with a defined encoding reads through every entry point.
+        const std::vector<BYTE> jpeg = slide_with_encoding(static_cast<std::uint8_t>(k::TileEncodings::TILE_ENCODING_JPEG));
+        const FileAccessInfo    at{jpeg.data(), jpeg.size()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        Abstraction::File file;
+        IFE_CHECK(abstract_file_structure(at, file).succeeded());
+        IFE_CHECK(file.tileTable.encoding == static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_JPEG));
+    }
+    {
+        // A file of a newer minor version may assign a value this build does
+        // not list, and the specification's version gating reads such a file to
+        // the extent of what this build knows, so the tile table reads with
+        // its encoding handed to the caller, whose decoder may refuse it.
+        std::vector<BYTE> newer = slide_with_encoding(4);
+        ::Iris::File::store<std::uint16_t>(newer.data() + b::FILE_HEADER::offset::EXTENSION_MINOR,
+                                           static_cast<std::uint16_t>(::Iris::File::IFE_SCHEMA_VERSION_MINOR + 1));
+        const FileAccessInfo at{newer.data(), newer.size()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        Abstraction::File file;
+        IFE_CHECK(abstract_file_structure(at, file).succeeded());
+        IFE_CHECK(static_cast<unsigned>(file.tileTable.encoding) == 4u);
     }
 
     // ---- a path that cannot be mapped: the path, in the message ------------ //
