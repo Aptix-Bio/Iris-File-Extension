@@ -163,9 +163,9 @@ synthetic 200.0 fixture.
 
 Still uncovered: tile encodings other than JPEG, `clinical_encodings`
 values beyond `CLINICAL_HL7_V2`, and `TILE_TABLE.MIP_LEVELS` above zero
-(1.1, decided 2026-11-25). The field means something only under the
-block-compressed encodings, and a JPEG witness writes zero, so a nonzero
-count is pinned in memory by `ife_builder_layered_tests` instead. Appending
+(1.1). The field is reserved (decided 2026-11-28): writers write zero, as the
+witness does, and readers ignore it, so a nonzero value is pinned in memory
+by `ife_builder_layered_tests` instead. Appending
 it to the draft 1.1 group lengthened TILE_TABLE from 46 to 48 bytes, so
 both 1.1 fixtures were regenerated with `ife_corpus_writer_11` (834 and 844
 bytes) and re-pinned. Appending `FILE_HEADER.SUMMARY_OFFSET` to the 1.1 group

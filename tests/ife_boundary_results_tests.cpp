@@ -11,9 +11,9 @@
  *      fails the build here.
  *   2. Each failure the read path meets comes back as a failure Result under
  *      `Domain::IRIS_FILE_EXTENSION` with its `FileError` and the offending
- *      value in its message: a damaged block, a TILE_TABLE.MIP_LEVELS the tile
- *      cannot hold, a tile the slide does not have, a label no image carries,
- *      a path that cannot be mapped, bytes too few to hold a header.
+ *      value in its message: a damaged block, a tile the slide does not have,
+ *      a label no image carries, a path that cannot be mapped, bytes too few
+ *      to hold a header.
  *   3. The output is written only on success: a failed call leaves it as the
  *      caller had it.
  *   4. A Parser whose lift failed fails again on the next call, instead of
@@ -49,9 +49,6 @@
 
 using namespace Iris;
 using namespace Iris::File;
-
-namespace b = ::Iris::File::blocks;
-namespace k = ::Iris::File::constants;
 
 using Span = std::span<const BYTE>;
 
@@ -125,35 +122,6 @@ bool fails_with(const Result& result, FileError code, const std::string& value) 
         std::fprintf(stderr, "  message does not name '%s': %s\n", value.c_str(), result.message.c_str());
     return result.failed() && result.domain == Domain::IRIS_FILE_EXTENSION &&
            result.code_as<FileError>() == code && named;
-}
-
-/// A one-tile UASTC slide whose TILE_TABLE declares `levels` mip levels.
-std::vector<BYTE> uastc_slide(std::uint16_t levels) {
-    BuilderTileTableInfo grid;
-    grid.encoding      = static_cast<Encoding>(k::TileEncodings::TILE_ENCODING_UASTC);
-    grid.format        = FORMAT_R8G8B8A8;
-    grid.extent.width  = 256;
-    grid.extent.height = 256;
-    grid.extent.layers = {LayerExtent{.xTiles = 1, .yTiles = 1, .scale = 1.0f}};
-    const Builder builder = Builder::create({.capacity = Size{1} << 20});
-    builder.set_tile_table(grid);
-    const std::vector<BYTE> stream(32, 0xCD);   // contents are not IFE's business
-    builder.append_tile(0, 0, stream.data(), stream.size());
-    const Offset tiles_at   = builder->append(b::TileOffsetsCreateInfo{.entries = builder.tile_offsets()});
-    const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{
-        .entries = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f, .Z_PLANES = 0}}});
-    const Offset table_at = builder->append(b::TileTableCreateInfo{
-        .ENCODING             = k::TileEncodings::TILE_ENCODING_UASTC,
-        .FORMAT               = static_cast<k::PixelFormats>(grid.format),
-        .TILE_OFFSETS_OFFSET  = tiles_at,
-        .LAYER_EXTENTS_OFFSET = extents_at,
-        .X_EXTENT             = grid.extent.width,
-        .Y_EXTENT             = grid.extent.height,
-        .TILE_LENGTH          = 256,
-        .MIP_LEVELS           = levels});
-    const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
-    builder.finalize({.tileTable = table_at, .metadata = metadata_at});
-    return {builder->base(), builder->base() + builder.head()};
 }
 
 }  // namespace
@@ -257,21 +225,6 @@ int main() {
         Span stream;
         IFE_CHECK(fails_with(reader.tile(0, 0, stream), FileError::BAD_VALIDATION, where));
         IFE_CHECK(fails_with(reader.image("label", stream), FileError::BAD_VALIDATION, where));
-    }
-
-    // ---- a MIP_LEVELS the tile cannot hold: CONFORMANCE, with the count ----- //
-    {
-        const std::vector<BYTE> eight = uastc_slide(8);   // 256 px holds 7 levels, down to 4 px
-        const FileAccessInfo    at{eight.data(), eight.size()};
-        IFE_CHECK(fails_with(validate_file_structure(at), FileError::CONFORMANCE, "MIP_LEVELS 8"));
-        Abstraction::File file;
-        IFE_CHECK(fails_with(abstract_file_structure(at, file), FileError::CONFORMANCE, "MIP_LEVELS 8"));
-        const Abstraction::File* lifted = nullptr;
-        IFE_CHECK(fails_with(Parser(at).abstraction(lifted), FileError::CONFORMANCE, "MIP_LEVELS 8"));
-
-        const std::vector<BYTE> seven = uastc_slide(7);
-        IFE_CHECK(abstract_file_structure({seven.data(), seven.size()}, file).succeeded());
-        IFE_CHECK(file.tileTable.mipLevels == 7);
     }
 
     // ---- a path that cannot be mapped: the path, in the message ------------ //
