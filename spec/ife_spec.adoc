@@ -416,7 +416,10 @@ include::{generated}/layout/TILE_TABLE.adoc[]
 * ENCODING *shall* be one of the tile encoding values below, excluding the
   undefined value (0). Every value the table does not list, 4 and 5 among them,
   is undefined as 0 is, an invalid encoding. A reader *shall* refuse a tile
-  table whose ENCODING is undefined, naming the value.
+  table whose ENCODING is undefined, naming the value, in a file of a version
+  it implements. In a file of a newer version, a value the reader does not
+  list may be one that version assigns, so the reader reads the file as the
+  version rules above require and leaves the encoding to the decoder.
 +
 include::{generated}/constants/tile_encodings.adoc[]
 * FORMAT *should* describe the pixel channel ordering and bits per channel;
