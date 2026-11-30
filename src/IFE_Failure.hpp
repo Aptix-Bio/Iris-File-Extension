@@ -21,7 +21,6 @@
 #include <concepts>
 #include <exception>
 #include <new>
-#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -35,7 +34,7 @@ namespace Iris::File {
 /// Every failure this library reports: its own domain and code, the message,
 /// and where it was made.
 inline Result failure(FileError code, std::string message,
-                      std::source_location where = std::source_location::current()) noexcept {
+                      Location where = Location::here()) noexcept {
     return Result::failure(Domain::IRIS_FILE_EXTENSION, code, std::move(message), where);
 }
 
@@ -44,7 +43,7 @@ inline Result failure(FileError code, std::string message,
 class Failure : public std::runtime_error {
 public:
     Failure(FileError code, const std::string& message,
-            std::source_location where = std::source_location::current())
+            Location where = Location::here())
         : std::runtime_error(message), _code(code), _where(where) {}
     /// A Result another boundary returned, rethrown with its code and place.
     explicit Failure(const Result& result)
@@ -54,7 +53,7 @@ public:
 
 private:
     FileError            _code;
-    std::source_location _where;
+    Location             _where;
 };
 
 /**
@@ -69,7 +68,7 @@ private:
  */
 template <std::invocable Body>
 Result boundary(std::string_view name, Body&& body,
-                std::source_location where = std::source_location::current()) noexcept {
+                Location where = Location::here()) noexcept {
     try {
         std::forward<Body>(body)();
         return Result::success(where);
