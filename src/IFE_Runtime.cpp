@@ -21,7 +21,6 @@
 #include <cstring>
 #include <optional>
 #include <set>
-#include <source_location>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -104,7 +103,7 @@ Result to_result(const b::Status& __status) noexcept try {
 /// Throw a generated check's failure from where the read path met it, with
 /// the FileError to_result gives it, so the boundary returns that code.
 [[noreturn]] void fail(const b::Status& status,
-                       std::source_location where = std::source_location::current()) {
+                       Location where = Location::here()) {
     const Result result = to_result(status);
     throw Failure(result.code_as<FileError>(), result.message, where);
 }
