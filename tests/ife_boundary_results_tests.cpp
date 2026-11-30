@@ -335,8 +335,9 @@ int main() {
                              FileError::SYSTEM_ERROR, refused.message()));
         IFE_CHECK(fails_with(boundary("test", [] { throw std::logic_error("stray"); }),
                              FileError::UNEXPECTED_EXCEPTION, "stray"));
-        // BL-14: a Failure keeps the file and line it was thrown at, an
-        // Iris::Location, through boundary() and into the Result it returns.
+        // BL-14, decided 2026-11-30 (RTM Api_05): a Failure keeps the file and
+        // line it was thrown at, an Iris::Location, through boundary() and into
+        // the Result it returns.
         const auto thrown_at = static_cast<std::uint32_t>(__LINE__ + 1);
         const Result kept = boundary("test", [] { throw Failure(FileError::NO_SUCH_TILE, "tile 9"); });
         IFE_CHECK(kept.where.line == thrown_at);
