@@ -145,12 +145,15 @@ struct Board {
     Size        size       = 0;
     uint32_t    version    = 0;
     bool        newer_file = false;
-    std::map<Offset, Anchor>                   anchors;
-    std::map<Offset, Size>                     cover;     // every block, stream and frame the scan charged, and each lost block, by start
-    std::unordered_set<Offset>                 loose;     // charged streams that meet neither neighbour: no boundary
-    std::vector<Gap>                           holes;     // ascending
-    std::unordered_map<Offset, Recovery::Slot> owner;     // child -> its one parent's slot (H5)
-    std::vector<Question>                      questions;
+    // Each container is value-initialized here, as each scalar above has its
+    // value, so a designated initializer that names only the scalars does not
+    // trip clang's -Wmissing-designated-field-initializers.
+    std::map<Offset, Anchor>                   anchors   = {};
+    std::map<Offset, Size>                     cover     = {};  // every block, stream and frame the scan charged, and each lost block, by start
+    std::unordered_set<Offset>                 loose     = {};  // charged streams that meet neither neighbour: no boundary
+    std::vector<Gap>                           holes     = {};  // ascending
+    std::unordered_map<Offset, Recovery::Slot> owner     = {};  // child -> its one parent's slot (H5)
+    std::vector<Question>                      questions = {};
 };
 
 }  // namespace
