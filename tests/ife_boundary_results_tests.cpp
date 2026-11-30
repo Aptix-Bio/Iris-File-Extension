@@ -21,7 +21,8 @@
  *   5. boundary() returns each kind of exception as its code: a Failure keeps
  *      its own, std::bad_alloc is OUT_OF_MEMORY, a std::system_error (a thread
  *      the operating system would not start) is SYSTEM_ERROR naming the
- *      system's message, and anything else is UNEXPECTED_EXCEPTION.
+ *      system's message, and anything else is UNEXPECTED_EXCEPTION; a
+ *      Failure also keeps the file and line it was thrown at (BL-14).
  *
  * Self-contained (no framework, no corpus): the slides are Builder-written.
  * Non-zero exit on failure.
@@ -43,6 +44,7 @@
 #include <system_error>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -333,6 +335,12 @@ int main() {
                              FileError::SYSTEM_ERROR, refused.message()));
         IFE_CHECK(fails_with(boundary("test", [] { throw std::logic_error("stray"); }),
                              FileError::UNEXPECTED_EXCEPTION, "stray"));
+        // BL-14: a Failure keeps the file and line it was thrown at, an
+        // Iris::Location, through boundary() and into the Result it returns.
+        const auto thrown_at = static_cast<std::uint32_t>(__LINE__ + 1);
+        const Result kept = boundary("test", [] { throw Failure(FileError::NO_SUCH_TILE, "tile 9"); });
+        IFE_CHECK(kept.where.line == thrown_at);
+        IFE_CHECK(std::string_view(kept.where.file).ends_with("ife_boundary_results_tests.cpp"));
     }
 
     if (g_failures == 0) std::printf("ife_boundary_results_tests: PASS\n");
