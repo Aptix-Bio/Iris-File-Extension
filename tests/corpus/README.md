@@ -136,7 +136,9 @@ version.
 ## Coverage
 
 The corpus reaches **24 of the 24 block types**, plus the optional tile frame
-(`TILE_FRAME`, a prefix rather than one of the 24). That number is produced by
+(`TILE_FRAME`, a prefix rather than one of the 24) and the cipher stream
+(`CIPHER_STREAM`, a tile's headerless run that a `CIPHER_STREAM_OFFSETS` entry
+names), each counted on its own line. That number is produced by
 `ife_corpus_tests` from what it actually walked — never from what the manifest
 claims, so a fixture that fails to load subtracts from it instead of being
 credited with everything it declared.

@@ -941,16 +941,16 @@ struct Visit {
 };
 
 /// Queue the children `__slots` name, in reverse, so they come off the stack
-/// in slot order: each subtree is recorded before its next sibling. Tile
-/// entries are recorded here. The tile data is unframed -- it carries no block
-/// header, so it can only be located through the entries that address it.
+/// in slot order: each subtree is recorded before its next sibling. Tile and
+/// cipher streams are recorded here. A stream carries no block header, so it
+/// can only be located through the entry that addresses it.
 void queue_children(Abstraction::FileMap& __map, const std::vector<Recovery::Slot>& __slots,
                     std::vector<Visit>& __todo) {
     for (const Recovery::Slot& s : __slots)
-        if (s.repr == Recovery::SlotRepr::TileEntry && s.stored != k::NULL_TILE && s.claim != 0)
-            note(__map, Abstraction::MAP_ENTRY_TILE_PIXEL_DATA, s.stored, s.claim);
+        if (stream_entry(s.repr) != Abstraction::MAP_ENTRY_UNDEFINED && s.stored != k::NULL_TILE && s.claim != 0)
+            note(__map, stream_entry(s.repr), s.stored, s.claim);
     for (auto it = __slots.rbegin(); it != __slots.rend(); ++it)
-        if (it->repr != Recovery::SlotRepr::TileEntry)
+        if (stream_entry(it->repr) == Abstraction::MAP_ENTRY_UNDEFINED)
             // RTM Wire_15: a header slot is required unless it is nullable, as SUMMARY_OFFSET is.
             __todo.push_back({it->stored, it->expect, it->parent == 0 && !it->nullable});
 }

@@ -61,7 +61,8 @@
       "ANNOTATION_GROUP_BYTES",
       "CLINICAL_METADATA",
       "TILE_PIXEL_DATA",
-      "TILE_FRAME"
+      "TILE_FRAME",
+      "CIPHER_STREAM"
     ]
   },
   "v1_tile_offsets_full_width.bin": {
