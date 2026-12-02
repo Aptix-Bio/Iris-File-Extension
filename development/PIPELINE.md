@@ -159,6 +159,10 @@ flowchart LR
     old: npm's `--before` enforces that for MathJax, and a re-lock of the gems
     checks each gem's release date, since Bundler has no such option. An
     equation MathJax cannot typeset fails the PDF (`--failure-level WARN`).
+    `spec/document_tools/mathjax_fill_only.rb` drops the zero-width stroke
+    MathJax puts on its glyphs, which prawn-svg 0.34.2 draws as a hairline that
+    makes every equation read as bold; it refuses to load beside any other
+    version of either gem, so an upgrade rechecks the fix.
 
 ## CI jobs
 

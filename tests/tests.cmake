@@ -593,6 +593,13 @@ if(IFE_BUILD_TESTS)
                 ${PROJECT_SOURCE_DIR}/tests/generator/test_revision_changes.py
     )
 
+    # The specification carries no date but a revision's ratification (D38).
+    add_test(
+        NAME ife_generator_spec_dates
+        COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/generator/test_spec_dates.py
+    )
+
     # The generated layer is a build product: this build compiles it from its
     # own tree and the source tree holds none of it (R-7). CMake-only, since
     # Bazel's genrule writes into $(RULEDIR) by construction.

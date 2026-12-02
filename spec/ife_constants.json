@@ -181,7 +181,7 @@
   },
   "// MARK: - CONTENT ENUMERATIONS": "Value domains for block fields describing slide content: codecs, pixel layout, metadata standards, annotation and image kinds.",
   "tile_encodings": {
-    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Values 4 and 5 are undefined, as 0 is, and stay free for a later encoding: a draft of 1.1 assigned them to GPU block-compressed tiles, which were removed on 2026-11-28 because neither reaches JPEG's size at the same quality on tissue. Every value this table does not list is undefined in the same way, an invalid encoding: a writer shall not store one, and a reader shall refuse a tile table that declares one in a file of a version the reader implements, naming the value. In a newer file the value may be one that version assigns, and the reader leaves it to the decoder.",
+    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Every value this table does not list, 4 and 5 among them, is undefined as 0 is, an invalid encoding: a writer shall not store one, and a reader shall refuse a tile table that declares one in a file of a version the reader implements, naming the value. In a newer file the value may be one that version assigns, and the reader leaves it to the decoder.",
     "underlying_type": "u8",
     "ife_version": {
       "1.0": {
@@ -199,7 +199,7 @@
         },
         "TILE_ENCODING_AV1": {
           "value": 3,
-          "description": "AV1 compressed tiles. The tile byte-stream is a bare AV1 sequence in the Low Overhead Bitstream Format (AV1 Bitstream and Decoding Process Specification, section 5.2, https://aomediacodec.github.io/av1-spec/): OBUs only, each with obu_has_size_field equal to 1, inside no AVIF, ISOBMFF or IVF container. The stream carries one temporal unit, and so one shown frame, per focal plane; a single-plane tile is one key frame. Value 3 named AVIF compressed tiles until 2026-11-25, when it was reassigned to AV1; no file written before then is known to carry it."
+          "description": "AV1 compressed tiles. The tile byte-stream is a bare AV1 sequence in the Low Overhead Bitstream Format (AV1 Bitstream and Decoding Process Specification, section 5.2, https://aomediacodec.github.io/av1-spec/): OBUs only, each with obu_has_size_field equal to 1, inside no AVIF, ISOBMFF or IVF container. The stream carries one temporal unit, and so one shown frame, per focal plane; a single-plane tile is one key frame. Value 3 named AVIF compressed tiles in IFE 1.0; no file is known to carry it, so IFE 1.1 reassigns it to AV1."
         }
       }
     }
@@ -287,7 +287,7 @@
           "description": "PNG image annotation.",
           "deprecated": {
             "version": "1.1",
-            "reason": "PNG is retired (decided 2026-11-24, so readers and writers implement fewer encodings). Writers shall not emit it; SVG is the preferred annotation encoding. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the annotation by naming this encoding."
+            "reason": "PNG is retired so that readers and writers implement fewer encodings. Writers shall not emit it; SVG is the preferred annotation encoding. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the annotation by naming this encoding."
           }
         },
         "ANNOTATION_JPEG": {
@@ -319,7 +319,7 @@
           "description": "PNG image.",
           "deprecated": {
             "version": "1.1",
-            "reason": "PNG is retired (decided 2026-11-24, so readers and writers implement fewer encodings). Writers shall not emit it; JPEG and AVIF remain for associated images. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the image by naming this encoding."
+            "reason": "PNG is retired so that readers and writers implement fewer encodings. Writers shall not emit it; JPEG and AVIF remain for associated images. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the image by naming this encoding."
           }
         },
         "IMAGE_ENCODING_JPEG": {

@@ -773,7 +773,7 @@ defined by the AV1 Bitstream and Decoding Process Specification
 
 NOTE: This version does not specify which focal plane is coded as the key
 frame, nor how the decode order of a stream's shown frames maps to focal
-depth. Both are open as of 2026-11-25.
+depth.
 
 [[ife-tile-frame]]
 ===== The Tile Frame
@@ -1244,7 +1244,7 @@ f_s \ge 1
 * PRECISION *shall* be from 1 to 16, ROWS at least 1 and SYMBOLS at least 2,
   and COUNT *shall* equal ROWS × SYMBOLS × 2.
 * Every frequency *shall* be at least 1, and each row's frequencies *shall*
-  sum to 2^PRECISION^. Every symbol is then codable, and no frequency exceeds
+  sum to latexmath:[2^{\mathrm{PRECISION}}]. Every symbol is then codable, and no frequency exceeds
   65,535, so each fits its u16.
 * SYMBOLS *shall* equal the K of the codebook in the tables' entry
   (<<ife-cipher-codebook>>), since a symbol is the number of a codebook entry.
@@ -1282,11 +1282,11 @@ include::{generated}/constants/cipher_streams.adoc[]
 
 Under CIPHER_STREAM_VQ_INDICES a stream holds one symbol for each cell of the
 tile: the number of the codebook entry the cell takes. The cells are numbered
-row by row from the upper left, so with _W_ = _L_/4 cells in a row, cell _i_ is
+row by row from the upper left, so with latexmath:[W = L/4] cells in a row, cell _i_ is
 the cell at column latexmath:[i \bmod W] and row latexmath:[\lfloor i / W \rfloor].
 
 The symbols are split into LANES interleaved lanes, so that a decoder can
-decode the lanes in parallel: cell _i_ is coded in lane _i_ mod LANES. The
+decode the lanes in parallel: cell _i_ is coded in lane latexmath:[i \bmod \mathrm{LANES}]. The
 stream is laid out as:
 
 [cols="2,2,6",options="header"]
@@ -1310,12 +1310,12 @@ Each lane is coded with range asymmetric numeral systems (rANS) against row 0
 of the entropy tables in its entry (<<ife-cipher-entropy-tables>>). A lane
 decodes from one number _x_, its state, of 32 bits. Each cell takes its symbol
 from the low PRECISION bits of _x_ and shrinks _x_; when _x_ falls below
-2^16^, the lane reads 16 more bits of its run into it.
+latexmath:[2^{16}], the lane reads 16 more bits of its run into it.
 
 * A lane's run *shall* be at least 4 bytes long, and its length less 4
   *shall* be even, a whole number of 16-bit words. Its first 4 bytes are the
-  initial state _x_, a u32 of at least 2^16^; reading continues at byte 4.
-* For each cell of the lane, in order, with _M_ = 2^PRECISION^ and
+  initial state _x_, a u32 of at least latexmath:[2^{16}]; reading continues at byte 4.
+* For each cell of the lane, in order, with latexmath:[M = 2^{\mathrm{PRECISION}}] and
   latexmath:[f_s] the frequency of symbol _s_, the decoder computes:
 +
 [latexmath]

@@ -109,7 +109,8 @@ fi
 # An equation MathJax cannot typeset is a warning, and the PDF would print its
 # TeX source with exit 0, so a warning fails the PDF.
 echo "==> PDF"
-bundle exec asciidoctor-pdf "${common[@]}" "${pdf_opts[@]}" -r asciidoctor-pdf-mathjax --failure-level WARN \
+bundle exec asciidoctor-pdf "${common[@]}" "${pdf_opts[@]}" -r asciidoctor-pdf-mathjax \
+    -r "$tools_src/mathjax_fill_only.rb" --failure-level WARN \
     -o "$out/ife_spec.pdf" "$root/spec/ife_spec.adoc"
 
 echo "==> $out"
