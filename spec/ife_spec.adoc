@@ -474,8 +474,9 @@ reader implementation computes.
 include::{generated}/layout/CIPHER.adoc[]
 
 The codec cipher is __optional__. It holds what a decoder needs beyond the
-tile streams themselves: an ONNX model that corrects decoded tiles, a codebook,
-its entropy tables, or the location of each tile's cipher stream. Every kind
+tile streams themselves: an ONNX model that corrects decoded tiles, a codebook
+of further corrections, the entropy tables that compressed streams are coded
+against, or the location of each tile's cipher stream. Every kind
 of payload is defined in this specification, so any reader can decode what a
 slide carries, whatever licence its encoder required. The block is a directory: its
 ENTRIES_OFFSET addresses an array of entries (<<ife-cipher-entries>>), each
@@ -1084,13 +1085,19 @@ as when one model serves two ranges of layers that use different codebooks.
   than the number of layers (<<ife-layer-extents>>). An entry that serves
   every layer encodes 0 and the index of the highest-resolution layer. Each
   layer *shall* be served by one entry at most.
-* An entry *shall* name at least one block. Each block is read through the
-  one in the slot before it: a codebook's values correct its model's output,
-  the entropy tables code indices into that codebook, and the stream offsets
-  locate streams coded against those tables. So CODEBOOK_OFFSET *shall* be
-  NULL_OFFSET unless ONNX_MODEL_OFFSET names a model, ENTROPY_TABLES_OFFSET
-  unless CODEBOOK_OFFSET names a codebook, and STREAM_OFFSETS_OFFSET unless
-  ENTROPY_TABLES_OFFSET names tables.
+* An entry *shall* name at least one block, and *shall* name a block only
+  with the blocks it is read through:
+** CODEBOOK_OFFSET *shall* be NULL_OFFSET unless ONNX_MODEL_OFFSET names a
+   model, since a codebook's values correct the model's output
+   (<<ife-cipher-codebook>>).
+** STREAM_OFFSETS_OFFSET *shall* be NULL_OFFSET unless ENTROPY_TABLES_OFFSET
+   names tables, since every cipher stream is coded against them
+   (<<ife-cipher-stream-offsets>>).
+** Stream offsets whose STREAM is CIPHER_STREAM_VQ_INDICES *shall* be named
+   only beside a codebook, since each symbol of a VQ index stream names one of
+   the codebook's entries (<<ife-cipher-vq-indices>>).
++
+ENTROPY_TABLES_OFFSET may name tables whatever the other slots hold.
 * A reader *may* skip any entry and draw the layers it serves from their tile
   streams alone.
 
@@ -1223,31 +1230,65 @@ p'_c(x, y) = \min\!\Big(1,\; \max\!\Big(0,\; p_c(x, y) + o_k + \frac{s\, b_{e,k}
 
 include::{generated}/layout/CIPHER_ENTROPY_TABLES.adoc[]
 
-How often each codebook entry is chosen, as integer frequencies, against
-which the cipher streams are compressed. An entry chosen often costs few
-bits: a symbol of frequency latexmath:[f_s] costs about
-latexmath:[\log_2\!\big(2^{P} / f_s\big)] bits, where _P_ is PRECISION.
+The probability distributions that an entropy-coded stream is compressed
+against. The coder, range asymmetric numeral systems (rANS), spends few bits on
+a likely symbol and more on an unlikely one: a symbol of frequency
+latexmath:[f] costs about latexmath:[\log_2\!\big(2^{P} / f\big)] bits, where
+_P_ is PRECISION. The tables hold ROWS distributions, called rows, each over
+its own number of symbols. They give no meaning to a row or a symbol: the
+format of the stream that uses them names the row that codes each symbol and
+what the symbol stands for. A VQ index stream codes every cell with row 0,
+whose symbols are the numbers of the codebook's entries
+(<<ife-cipher-vq-indices>>).
 
-ROWS rows of SYMBOLS frequencies follow the header, each frequency a u16, row
-by row. COUNT is their length in bytes. Within a row, symbol _s_ has the
-probability
+The COUNT bytes after the header hold two runs, one after the other:
+
+[cols="2,1,3,5",options="header"]
+|===
+|Element |Type |How many, in what order |Holds
+
+|latexmath:[\mathrm{SYMBOLS}_r] |u32 |ROWS of them, row 0 first |the number of symbols in row _r_, which are numbered 0 to latexmath:[\mathrm{SYMBOLS}_r - 1]
+|latexmath:[f_{r,s}] |u16 |latexmath:[\mathrm{SYMBOLS}_r] for each row, row 0 first, and symbol 0 first within a row |the frequency of symbol _s_ in row _r_
+|===
+
+Symbol _s_ of row _r_ has frequency latexmath:[f_{r,s}] and the probability
 
 [latexmath]
 ++++
-\Pr(s) = \frac{f_s}{2^{P}},
+\Pr\nolimits_r(s) = \frac{f_{r,s}}{2^{P}},
 \qquad
-\sum_{s=0}^{\mathrm{SYMBOLS}-1} f_s = 2^{P},
+\sum_{s=0}^{\mathrm{SYMBOLS}_r - 1} f_{r,s} = 2^{P},
 \qquad
-f_s \ge 1
+f_{r,s} \ge 1
 ++++
 
-* PRECISION *shall* be from 1 to 16, ROWS at least 1 and SYMBOLS at least 2,
-  and COUNT *shall* equal ROWS × SYMBOLS × 2.
+and COUNT is the length of the two runs:
+
+[latexmath]
+++++
+\mathrm{COUNT} = 4 \cdot \mathrm{ROWS} + 2 \sum_{r=0}^{\mathrm{ROWS}-1} \mathrm{SYMBOLS}_r
+++++
+
+For example, a codebook of four entries, chosen in the ratio 8 : 4 : 2 : 2,
+has tables of PRECISION 16, ROWS 1 and a COUNT of 12:
+
+[cols="1,2,1,4",options="header"]
+|===
+|Bytes |Element |Value |Means
+
+|0 to 3 |latexmath:[\mathrm{SYMBOLS}_0] |4 |row 0 has four symbols, codebook entries 0 to 3
+|4 to 5 |latexmath:[f_{0,0}] |32768 |entry 0 has probability 32768 / 65536 = 1/2
+|6 to 7 |latexmath:[f_{0,1}] |16384 |entry 1, 1/4
+|8 to 9 |latexmath:[f_{0,2}] |8192 |entry 2, 1/8
+|10 to 11 |latexmath:[f_{0,3}] |8192 |entry 3, 1/8
+|===
+
+* PRECISION *shall* be from 1 to 16, and ROWS at least 1.
+* Each latexmath:[\mathrm{SYMBOLS}_r] *shall* be at least 2, and COUNT
+  *shall* equal the length above.
 * Every frequency *shall* be at least 1, and each row's frequencies *shall*
-  sum to latexmath:[2^{\mathrm{PRECISION}}]. Every symbol is then codable, and no frequency exceeds
-  65,535, so each fits its u16.
-* SYMBOLS *shall* equal the K of the codebook in the tables' entry
-  (<<ife-cipher-codebook>>), since a symbol is the number of a codebook entry.
+  sum to latexmath:[2^{\mathrm{PRECISION}}]. Every symbol is then codable,
+  and no frequency exceeds 65,535, so each fits its u16.
 
 [[ife-cipher-stream-offsets]]
 ==== Cipher Stream Offsets Array
@@ -1312,11 +1353,14 @@ decodes from one number _x_, its state, of 32 bits. Each cell takes its symbol
 from the low PRECISION bits of _x_ and shrinks _x_; when _x_ falls below
 latexmath:[2^{16}], the lane reads 16 more bits of its run into it.
 
+* Row 0 of the tables *shall* have K symbols, the K of the codebook in the
+  same entry (<<ife-cipher-codebook>>), and symbol _s_ is codebook entry _s_.
 * A lane's run *shall* be at least 4 bytes long, and its length less 4
   *shall* be even, a whole number of 16-bit words. Its first 4 bytes are the
   initial state _x_, a u32 of at least latexmath:[2^{16}]; reading continues at byte 4.
 * For each cell of the lane, in order, with latexmath:[M = 2^{\mathrm{PRECISION}}] and
-  latexmath:[f_s] the frequency of symbol _s_, the decoder computes:
+  latexmath:[f_s = f_{0,s}] the frequency of symbol _s_ in row 0, the decoder
+  computes:
 +
 [latexmath]
 ++++

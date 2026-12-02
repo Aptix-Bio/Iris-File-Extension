@@ -498,7 +498,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
     const auto tables_of = [](const CipherCodebookInfo& book, const std::vector<BYTE>& rows) {
         return b::CipherEntropyTablesCreateInfo{.PRECISION = book.precision,
                                                 .ROWS = static_cast<std::uint16_t>(book.frequencies.size() / book.k),
-                                                .SYMBOLS = book.k, .bytes = rows.data(), .count = rows.size()};
+                                                .bytes = rows.data(), .count = rows.size()};
     };
     const auto offsets_of = [](const Placed& p) {
         return b::CipherStreamOffsetsCreateInfo{.STREAM = k::CipherStreams::CIPHER_STREAM_VQ_INDICES,
@@ -517,9 +517,17 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         p.owns_model = first;
         if (first) head += b::size_of(model_of(e));
         if (!e.codebook) continue;
-        p.rows.resize(e.codebook->frequencies.size() * 2);
-        for (Size f = 0; f < e.codebook->frequencies.size(); ++f)
-            ::Iris::File::store<std::uint16_t>(p.rows.data() + 2 * f, e.codebook->frequencies[f]);
+        // The tables' payload: each row's symbol count, K for every row here,
+        // then the rows' frequencies (spec, Cipher Entropy Tables).
+        const CipherCodebookInfo& book = *e.codebook;
+        const Size row_count = book.frequencies.size() / book.k;
+        const Size counts    = row_count * cipher_streams::TABLE_SYMBOL_COUNT_BYTES;
+        p.rows.resize(counts + book.frequencies.size() * cipher_streams::TABLE_FREQUENCY_BYTES);
+        for (Size r = 0; r < row_count; ++r)
+            ::Iris::File::store<std::uint32_t>(p.rows.data() + cipher_streams::TABLE_SYMBOL_COUNT_BYTES * r, book.k);
+        for (Size f = 0; f < book.frequencies.size(); ++f)
+            ::Iris::File::store<std::uint16_t>(p.rows.data() + counts + cipher_streams::TABLE_FREQUENCY_BYTES * f,
+                                               book.frequencies[f]);
         p.offsets.assign(stream_sizes[i].size(), {.OFFSET = k::NULL_TILE, .SIZE = 0});
         p.codebook = head;
         head += b::size_of(codebook_of(*e.codebook));

@@ -496,26 +496,44 @@ std::string codebook_error(const b::CIPHER_CODEBOOK& book, const std::string& na
     return {};
 }
 
-/// Why entropy tables cannot code indices into a codebook of @p K entries, or
-/// an empty string: whole rows, every frequency codable, each row summing to
-/// 2^PRECISION.
+/// Why entropy tables are not ROWS probability distributions, or an empty
+/// string: the symbol counts lie inside COUNT, each row holds at least two
+/// symbols, COUNT is exactly the counts and the frequencies, every frequency is
+/// at least 1 and each row sums to 2^PRECISION. Writes row 0's symbol count,
+/// which a VQ index stream compares with its codebook's K.
 /// Preconditions: the block validated, so its COUNT lies inside the file.
-std::string entropy_tables_error(const b::CIPHER_ENTROPY_TABLES& tables, std::uint64_t K, const std::string& name) {
+std::string entropy_tables_error(const b::CIPHER_ENTROPY_TABLES& tables, const std::string& name,
+                                 std::uint64_t& row0_symbols) {
+    namespace cs = cipher_streams;
     const std::uint64_t precision = tables.precision().value_or(0);
     const std::uint64_t rows      = tables.rows().value_or(0);
-    const std::uint64_t symbols   = tables.symbols().value_or(0);
-    if (precision < 1 || precision > 16 || rows < 1 || symbols < 2)
-        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + ", ROWS " +
-               std::to_string(rows) + " and SYMBOLS " + std::to_string(symbols);
-    if (tables.count() != rows * symbols * 2)
-        return name + "'s entropy tables hold " + std::to_string(tables.count()) + " bytes where " +
-               std::to_string(rows) + " rows of " + std::to_string(symbols) + " need " +
-               std::to_string(rows * symbols * 2);
-    const ::Iris::File::ByteSpan run = tables.bytes();
+    if (precision < 1 || precision > 16 || rows < 1)
+        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " +
+               std::to_string(rows);
+    const ::Iris::File::ByteSpan run    = tables.bytes();
+    const std::uint64_t          counts = rows * cs::TABLE_SYMBOL_COUNT_BYTES;
+    if (run.size < counts)
+        return name + "'s entropy tables hold " + std::to_string(run.size) +
+               " bytes, short of the symbol counts of their " + std::to_string(rows) + " rows";
+    // Every count first, in 64 bits (65,535 rows of a u32 each cannot wrap it),
+    // so no frequency is read until the whole layout is known to fit COUNT.
+    std::uint64_t need = counts;
     for (std::uint64_t r = 0; r < rows; ++r) {
+        const std::uint32_t symbols = ::Iris::File::load<std::uint32_t>(run.data + cs::TABLE_SYMBOL_COUNT_BYTES * r);
+        if (symbols < 2)
+            return name + "'s entropy tables' row " + std::to_string(r) + " has " + std::to_string(symbols) +
+                   (symbols == 1 ? " symbol" : " symbols") + ", where a row needs at least 2";
+        need += std::uint64_t{cs::TABLE_FREQUENCY_BYTES} * symbols;
+    }
+    if (need != run.size)
+        return name + "'s entropy tables hold " + std::to_string(run.size) + " bytes where their rows need " +
+               std::to_string(need);
+    const BYTE* frequency = run.data + counts;
+    for (std::uint64_t r = 0; r < rows; ++r) {
+        const std::uint32_t symbols = ::Iris::File::load<std::uint32_t>(run.data + cs::TABLE_SYMBOL_COUNT_BYTES * r);
         std::uint64_t sum = 0;
-        for (std::uint64_t s = 0; s < symbols; ++s) {
-            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(run.data + 2 * (r * symbols + s));
+        for (std::uint32_t s = 0; s < symbols; ++s, frequency += cs::TABLE_FREQUENCY_BYTES) {
+            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(frequency);
             if (f == 0)
                 return name + "'s entropy tables give symbol " + std::to_string(s) + " of row " +
                        std::to_string(r) + " a frequency of 0";
@@ -526,10 +544,7 @@ std::string entropy_tables_error(const b::CIPHER_ENTROPY_TABLES& tables, std::ui
                    " where PRECISION " + std::to_string(precision) + " needs " +
                    std::to_string(std::uint64_t{1} << precision);
     }
-    // The symbols are the codebook's indices, so the alphabets agree.
-    if (symbols != K)
-        return name + "'s entropy tables have SYMBOLS " + std::to_string(symbols) + " where its codebook has K " +
-               std::to_string(K);
+    row0_symbols = ::Iris::File::load<std::uint32_t>(run.data);
     return {};
 }
 
@@ -564,10 +579,11 @@ std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::u
 
 /// Why the codec cipher's directory cannot be read, or an empty string (spec,
 /// Codec Cipher and the sections after it). Each entry serves a range of
-/// layers no other entry serves, and fills its slots in order: a codebook
-/// only behind a model, tables only behind a codebook, stream offsets only
-/// behind tables. Each block is checked against the slot before it in the
-/// same entry, which is what it is read through.
+/// layers no other entry serves. A codebook needs the entry's model, whose
+/// output it corrects; stream offsets need its tables, which their streams are
+/// coded against; and VQ index streams need its codebook too, whose entries
+/// they name with row 0 of the tables. Tables stand alone, as a layer whose
+/// tile streams are coded against them.
 ///
 /// Preconditions: validate_deep passed, so CIPHER, its entries array and every
 /// block a slot names validated as the slot's type; walk_tile_entries passed,
@@ -616,9 +632,10 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size) {
         const bool has_streams = streams.__offset != k::NULL_OFFSET;
         if (!has_model && !has_book && !has_tables && !has_streams) return name + " names no block";
         if (has_book && !has_model) return name + " names a CODEBOOK_OFFSET without an ONNX_MODEL_OFFSET";
-        if (has_tables && !has_book) return name + " names an ENTROPY_TABLES_OFFSET without a CODEBOOK_OFFSET";
         if (has_streams && !has_tables)
             return name + " names a STREAM_OFFSETS_OFFSET without an ENTROPY_TABLES_OFFSET";
+        const bool vq = has_streams && streams.stream() == k::CipherStreams::CIPHER_STREAM_VQ_INDICES;
+        if (vq && !has_book) return name + "'s stream offsets locate VQ index streams without a CODEBOOK_OFFSET";
 
         // The contract's cells are 4x4 pixels of three channels, so the tile
         // must divide into cells and an added codebook entry must hold one.
@@ -633,9 +650,14 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size) {
                    " where its model's contract needs " +
                    std::to_string(cipher_streams::RGB_CORRECTIONS_CELL_VALUES);
 
-        std::string why;
+        std::string   why;
+        std::uint64_t row0 = 0;
         if (has_book) why = codebook_error(book, name);
-        if (why.empty() && has_tables) why = entropy_tables_error(tables, book.k().value_or(0), name);
+        if (why.empty() && has_tables) why = entropy_tables_error(tables, name, row0);
+        // A VQ index stream's symbols are its codebook's entries, coded with row 0.
+        if (why.empty() && vq && row0 != book.k().value_or(0))
+            why = name + "'s entropy tables' row 0 has " + std::to_string(row0) + " symbols where its codebook has K " +
+                  std::to_string(book.k().value_or(0));
         if (why.empty() && has_streams)
             why = stream_offsets_error(streams, base[std::size_t{last} + 1] - base[first], file_size, name);
         if (!why.empty()) return why;

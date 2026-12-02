@@ -95,6 +95,10 @@ struct Cipher {
     std::function<void(std::vector<b::CipherEntry>&, const Blocks&)> edit;
     std::uint16_t codebook_d  = 48;    ///< values an entry; MODEL_CONTRACT_RGB_CORRECTIONS has 48 a cell
     std::uint16_t tile_length = 256;   ///< TILE_TABLE.TILE_LENGTH
+    /// Rows of the entropy tables after row 0, each its own length.
+    std::vector<std::vector<std::uint16_t>> more_rows;
+    Size tables_extra = 0;   ///< bytes past the rows, which COUNT must not carry
+    int  rows_extra   = 0;   ///< added to ROWS past the rows written
 };
 
 /// Writes the cipher's blocks, then its entries, then CIPHER, and returns CIPHER's offset.
@@ -109,11 +113,24 @@ Offset compose(const Builder& builder, const Cipher& c) {
             .K = 2, .D = c.codebook_d, .ROLE = k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL,
             .DTYPE = k::CodebookDtypes::CODEBOOK_INT8, .SCALE = 1.0f / 32.0f,
             .bytes = values.data(), .count = values.size()});
-        std::vector<BYTE> rows(c.frequencies.size() * 2);
-        for (std::size_t i = 0; i < c.frequencies.size(); ++i)
-            ::Iris::File::store<std::uint16_t>(rows.data() + 2 * i, c.frequencies[i]);
+        // The tables: each row's symbol count, then every row's frequencies.
+        std::vector<std::vector<std::uint16_t>> table = {c.frequencies};
+        table.insert(table.end(), c.more_rows.begin(), c.more_rows.end());
+        Size symbols = 0;
+        for (const auto& row : table) symbols += row.size();
+        std::vector<BYTE> rows(4 * table.size() + 2 * symbols + c.tables_extra, 0);
+        BYTE* out = rows.data();
+        for (const auto& row : table) {
+            ::Iris::File::store<std::uint32_t>(out, static_cast<std::uint32_t>(row.size()));
+            out += 4;
+        }
+        for (const auto& row : table)
+            for (const std::uint16_t f : row) {
+                ::Iris::File::store<std::uint16_t>(out, f);
+                out += 2;
+            }
         at.tables = builder->append(b::CipherEntropyTablesCreateInfo{
-            .PRECISION = c.precision, .ROWS = 1, .SYMBOLS = static_cast<std::uint32_t>(c.frequencies.size()),
+            .PRECISION = c.precision, .ROWS = static_cast<std::uint16_t>(table.size() + c.rows_extra),
             .bytes = rows.data(), .count = rows.size()});
         b::CipherStreamOffsetEntry tile{.OFFSET = k::NULL_TILE, .SIZE = 0};
         if (!c.stream.empty()) {
@@ -232,9 +249,15 @@ void test_a_codebook_without_a_model_is_refused() {
         e[0].ONNX_MODEL_OFFSET = k::NULL_OFFSET; }}), "CODEBOOK_OFFSET without an ONNX_MODEL_OFFSET"));
 }
 
-void test_tables_without_a_codebook_are_refused() {
+void test_tables_without_a_codebook_validate() {
+    // A model and tables alone, as a layer whose tile streams are coded against them.
+    IFE_CHECK(validates(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
+        e[0].CODEBOOK_OFFSET = k::NULL_OFFSET; e[0].STREAM_OFFSETS_OFFSET = k::NULL_OFFSET; }})));
+}
+
+void test_a_vq_stream_without_a_codebook_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
-        e[0].CODEBOOK_OFFSET = k::NULL_OFFSET; }}), "ENTROPY_TABLES_OFFSET without a CODEBOOK_OFFSET"));
+        e[0].CODEBOOK_OFFSET = k::NULL_OFFSET; }}), "VQ index streams without a CODEBOOK_OFFSET"));
 }
 
 void test_stream_offsets_without_tables_are_refused() {
@@ -280,7 +303,26 @@ void test_a_zero_frequency_is_refused() {
 void test_tables_whose_symbols_are_not_the_codebooks_k_are_refused() {
     // Four symbols summing to 2^16, every one codable, against a codebook of K 2.
     IFE_CHECK(refused(slide({.codebook = true, .frequencies = {0x4000, 0x4000, 0x4000, 0x4000}}),
-                      "SYMBOLS 4 where its codebook has K 2"));
+                      "row 0 has 4 symbols where its codebook has K 2"));
+}
+
+void test_rows_of_different_lengths_validate() {
+    // Row 0 codes the VQ indices; later rows, each its own length, are another stream's.
+    IFE_CHECK(validates(slide({.codebook = true, .more_rows = {{0x4000, 0x4000, 0x4000, 0x4000},
+                                                               {0x8000, 0x4000, 0x2000, 0x1000, 0x1000}}})));
+}
+
+void test_a_row_of_one_symbol_is_refused() {
+    IFE_CHECK(refused(slide({.codebook = true, .frequencies = {0x4000, 0x4000}, .precision = 15,
+                             .more_rows = {{0x8000}}}), "row 1 has 1 symbol"));
+}
+
+void test_tables_count_other_than_their_rows_is_refused() {
+    IFE_CHECK(refused(slide({.codebook = true, .tables_extra = 1}), "hold 9 bytes where their rows need 8"));
+}
+
+void test_rows_past_the_symbol_counts_written_are_refused() {
+    IFE_CHECK(refused(slide({.codebook = true, .rows_extra = 3}), "short of the symbol counts of their 4 rows"));
 }
 
 // ---- the model contract (spec: ife-model-contract-rgb-corrections) ------- //
@@ -540,7 +582,8 @@ int main() {
     test_two_entries_on_their_own_layers_validate();
     test_an_entry_naming_no_block_is_refused();
     test_a_codebook_without_a_model_is_refused();
-    test_tables_without_a_codebook_are_refused();
+    test_tables_without_a_codebook_validate();
+    test_a_vq_stream_without_a_codebook_is_refused();
     test_stream_offsets_without_tables_are_refused();
     test_a_slot_naming_another_kind_of_block_is_refused();
     test_last_layer_past_the_pyramid_is_refused();
@@ -550,6 +593,10 @@ int main() {
     test_frequencies_short_of_the_precision_are_refused();
     test_a_zero_frequency_is_refused();
     test_tables_whose_symbols_are_not_the_codebooks_k_are_refused();
+    test_rows_of_different_lengths_validate();
+    test_a_row_of_one_symbol_is_refused();
+    test_tables_count_other_than_their_rows_is_refused();
+    test_rows_past_the_symbol_counts_written_are_refused();
     test_a_codebook_whose_d_is_not_the_contracts_48_is_refused();
     test_a_tile_length_not_a_multiple_of_4_validates_without_a_cipher();
     test_a_tile_length_not_a_multiple_of_4_is_refused_under_the_rgb_contract();

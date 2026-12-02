@@ -283,7 +283,7 @@
     "CIPHER": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_CIPHER",
-      "description": "The slide's decode-side data: a directory of entries, each serving a range of layers with a slot for each block those layers use, an ONNX model that corrects decoded tiles, a codebook of further corrections, the entropy tables its choices are compressed against and the offsets of the per-tile cipher streams, every block defined openly here so that any reader can decode what it carries. Any tile encoding may carry it, and TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET when a slide carries none. In IFE 1.0 the block was reserved and is the universal header alone.",
+      "description": "The slide's decode-side data: a directory of entries, each serving a range of layers with a slot for each block those layers use, an ONNX model that corrects decoded tiles, a codebook of further corrections, the entropy tables that compressed streams are coded against and the offsets of the per-tile cipher streams, every block defined openly here so that any reader can decode what it carries. Any tile encoding may carry it, and TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET when a slide carries none. In IFE 1.0 the block was reserved and is the universal header alone.",
       "fields": {
         "ife_version": {
           "1.0": [],
@@ -930,14 +930,14 @@
                 "type": "offset",
                 "points_to": "CIPHER_ENTROPY_TABLES",
                 "nullable": true,
-                "description": "Offset of the entropy tables, which give how often each codebook entry is chosen and against which the cipher streams are compressed; NULL_OFFSET when the entry has none. Requires a codebook."
+                "description": "Offset of the entropy tables, the symbol frequencies against which these layers' compressed streams are coded; NULL_OFFSET when the entry has none."
               },
               {
                 "name": "STREAM_OFFSETS_OFFSET",
                 "type": "offset",
                 "points_to": "CIPHER_STREAM_OFFSETS",
                 "nullable": true,
-                "description": "Offset of the array locating each tile's cipher stream, the compressed list of the codebook entry each cell of the tile takes; NULL_OFFSET when the entry has none. Requires entropy tables."
+                "description": "Offset of the array locating each of these layers' tiles' cipher streams, compressed against the entry's entropy tables; NULL_OFFSET when the entry has none. Requires entropy tables, and a codebook when the streams are VQ index streams."
               }
             ]
           }
@@ -1031,14 +1031,14 @@
     "CIPHER_ENTROPY_TABLES": {
       "primitive": "BYTE_ARRAY",
       "recovery_tag": "RECOVER_CIPHER_ENTROPY_TABLES",
-      "description": "How often each codebook entry is chosen, as integer frequencies that the cipher streams are compressed against, so an entry chosen often costs fewer bits: ROWS rows of SYMBOLS u16 frequencies after this header, each row summing to two to the power PRECISION.",
+      "description": "Static symbol frequencies for the rANS entropy coder: ROWS rows, each a probability distribution over its own number of symbols. After this header come ROWS u32 symbol counts, one for each row, then every row's u16 frequencies in row order; each row sums to two to the power PRECISION. The stream format that uses the tables names the row that codes each symbol: a VQ index stream codes every cell with row 0.",
       "fields": {
         "ife_version": {
           "1.1": [
             {
               "name": "PRECISION",
               "type": "u8",
-              "description": "The scale of the frequencies: each row sums to two to the power PRECISION, so a frequency f gives its symbol the probability f divided by that sum.",
+              "description": "The precision of every frequency: the frequencies of each row sum to two to the power PRECISION, so a frequency f gives its symbol the probability f divided by that sum.",
               "conformance": {
                 "level": "shall",
                 "clause": "ife-cipher-entropy-tables",
@@ -1050,23 +1050,12 @@
             {
               "name": "ROWS",
               "type": "u16",
-              "description": "Number of rows of frequencies. A VQ index stream is coded against row 0.",
+              "description": "Number of rows of frequencies. Each row is one probability distribution, and the stream format that uses the tables names the row that codes each symbol.",
               "conformance": {
                 "level": "shall",
                 "clause": "ife-cipher-entropy-tables",
                 "minimum": 1,
                 "requirement": "encode the number of rows, which is at least one"
-              }
-            },
-            {
-              "name": "SYMBOLS",
-              "type": "u32",
-              "description": "Number of frequencies in each row, one for each symbol. It equals the codebook's K, since a symbol is the number of a codebook entry.",
-              "conformance": {
-                "level": "shall",
-                "clause": "ife-cipher-entropy-tables",
-                "minimum": 2,
-                "requirement": "encode the number of symbols in a row, which is at least two"
               }
             }
           ]
