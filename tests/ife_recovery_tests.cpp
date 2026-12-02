@@ -6,7 +6,8 @@
  *
  *   1. A clean file is one attached island: every block and stream hangs from
  *      the header, nothing is open, nothing is a hole, and the census's links
- *      are exactly what generate_file_map records.
+ *      are exactly what generate_file_map records. Each cipher stream is the
+ *      child of the entry that names it, and holds the lanes the Parser reads.
  *   2. A newer writer's longer blocks leave gaps an older reader reads as
  *      VersionSkew, never as holes -- and the same bytes claiming this build's
  *      version read as holes, so it is the version that decides.
@@ -17,16 +18,20 @@
  * Self-contained; non-zero exit on failure.
  */
 #include "IFE_Builder.hpp"
+#include "IFE_Parser.hpp"
 #include "IFE_Recovery.hpp"
 #include "IFE_Primitives.hpp"
 
 #include "ife_builder_fixture.hpp"
 #include "ife_corpus_path.hpp"
+#include "ife_v11_fixture.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -62,6 +67,19 @@ std::vector<Abstraction::Gap> gaps_of(const std::vector<BYTE>& f) {
     return map.gaps;
 }
 
+/// Whether a slot names a headerless stream, whose extent only its entry
+/// claims, instead of a block. A switch with no default, so a new kind of slot
+/// is a compiler diagnostic here.
+bool names_stream(Recovery::SlotRepr repr) {
+    switch (repr) {
+        case Recovery::SlotRepr::TileEntry:
+        case Recovery::SlotRepr::CipherStream: return true;
+        case Recovery::SlotRepr::Absolute:
+        case Recovery::SlotRepr::Nested:       return false;
+    }
+    return false;
+}
+
 const Recovery::Edge* edge_at(const Recovery::Census& c, Offset seat) {
     const auto it = std::lower_bound(c.edges.begin(), c.edges.end(), seat,
                                      [](const Recovery::Edge& e, Offset s) { return e.slot.seat < s; });
@@ -73,7 +91,7 @@ const Recovery::Edge* edge_at(const Recovery::Census& c, Offset seat) {
 void check_clean_census(const std::vector<BYTE>& f, const std::string& fixture) {
     const Recovery::Census c = census_of(f);
     const std::size_t streams = std::count_if(c.edges.begin(), c.edges.end(), [](const Recovery::Edge& e) {
-        return e.slot.repr == Recovery::SlotRepr::TileEntry;
+        return names_stream(e.slot.repr);
     });
 
     IFE_CHECK(c.anchors > 0);
@@ -104,11 +122,89 @@ void check_clean_census(const std::vector<BYTE>& f, const std::string& fixture) 
                 streams, c.edges.size());
 }
 
+/// R-10.20.7 (RTM Recovery_01): a slide whose two cipher entries, one a
+/// layer, share one ONNX model block, as `append_cipher` writes entries passing
+/// the same bytes and as the specification allows (D36). Built with the
+/// Builder, unframed, one tile in layer 0 and two in layer 1.
+std::vector<BYTE> shared_model_slide() {
+    const Builder builder = Builder::create({.capacity = Size{1} << 20, .tile_frames = false});
+    BuilderTileTableInfo table;
+    table.encoding      = TILE_ENCODING_JPEG;
+    table.format        = FORMAT_R8G8B8A8;
+    table.extent.width  = 512;
+    table.extent.height = 256;
+    for (std::uint32_t l = 0; l < 2; ++l) {
+        table.extent.layers.push_back(LayerExtent{.xTiles = l + 1, .yTiles = 1, .scale = static_cast<float>(l + 1)});
+        table.planes.push_back(1);
+    }
+    builder.set_tile_table(table);
+    const std::vector<BYTE> tile(24, 0xCD), model(32, 0xCD);
+    builder.append_tile(0, 0, tile.data(), tile.size());
+    builder.append_tile(1, 0, tile.data(), tile.size());
+    builder.append_tile(1, 1, tile.data(), tile.size());
+    const std::vector<CipherEntryInfo> entries = {{.firstLayer = 0, .lastLayer = 0, .model = model},
+                                                  {.firstLayer = 1, .lastLayer = 1, .model = model}};
+    const Offset cipher_at = builder.append_cipher(entries).at;
+    const auto   offsets   = builder.tile_offsets();
+    const Offset tiles_at  = builder->append(b::TileOffsetsCreateInfo{.entries = offsets});
+    const std::vector<b::LayerExtentEntry> extents = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f, .Z_PLANES = 1},
+                                                      {.X_TILES = 2, .Y_TILES = 1, .SCALE = 2.0f, .Z_PLANES = 1}};
+    const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{.entries = extents});
+    const Offset table_at   = builder->append(b::TileTableCreateInfo{
+        .ENCODING = k::TileEncodings::TILE_ENCODING_JPEG, .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
+        .CIPHER_OFFSET = cipher_at, .TILE_OFFSETS_OFFSET = tiles_at, .LAYER_EXTENTS_OFFSET = extents_at,
+        .X_EXTENT = 512, .Y_EXTENT = 256, .TILE_LENGTH = 256});
+    const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
+    builder.finalize({.tileTable = table_at, .metadata = metadata_at});
+    return {builder->base(), builder->base() + builder.head()};
+}
+
 void test_census_clean_file_is_one_attached_island() {
     for (const char* name : {"v1_0_witness.test_slide", "v1_1_witness.test_slide"})
         check_clean_census(ife_load_fixture(g_corpus_dir, name), name);
     check_clean_census(ife_builder_fixture(true), "Builder, frames");
     check_clean_census(ife_builder_fixture(false), "Builder, no frames");
+    const std::vector<BYTE> shared = shared_model_slide();
+    IFE_CHECK(validate_file_structure({shared.data(), shared.size()}).succeeded());
+    check_clean_census(shared, "Builder, two cipher entries sharing a model");
+}
+
+/// R-10.20.7 (RTM Recovery_01): the 1.1 witness lays a cipher stream for each tile its expectations give
+/// lanes. The census links each to the CIPHER_STREAM_OFFSETS entry naming it,
+/// generate_file_map records it at that entry's SIZE, and every lane the
+/// Parser hands out for the tile lies inside it.
+void test_census_links_each_cipher_stream() {
+    const std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, "v1_1_witness.test_slide");
+    IFE_CHECK(!f.empty());
+    if (f.empty()) return;
+    const Recovery::Census c = census_of(f);
+    Abstraction::FileMap map;
+    IFE_CHECK(generate_file_map({f.data(), f.size()}, map).succeeded());
+    const Parser parser(FileAccessInfo{f.data(), f.size()});
+    // The witness's one entry serves layer 0, so an entry's index is its tile's.
+    const auto expected = v11_fixture::expectations().cipher.lanes;
+
+    std::size_t linked = 0;
+    for (const Recovery::Edge& e : c.edges) {
+        if (e.slot.repr != Recovery::SlotRepr::CipherStream) continue;
+        ++linked;
+        const auto entry = map.find(e.child);
+        IFE_CHECK(entry != map.end() && entry->second.type == Abstraction::MAP_ENTRY_CIPHER_STREAM &&
+                  entry->second.size == e.slot.claim);
+        std::array<std::span<const BYTE>, 255> lanes{};
+        std::uint8_t count = 0;
+        IFE_CHECK(parser.cipher_lanes(0, e.slot.index, lanes, count).succeeded());
+        IFE_CHECK(e.slot.index < expected.size() && count == expected[e.slot.index].size());
+        for (std::uint8_t i = 0; i < count; ++i) {
+            const auto at = static_cast<Offset>(lanes[i].data() - f.data());
+            IFE_CHECK(at >= e.child && at - e.child + lanes[i].size() <= e.slot.claim);
+        }
+    }
+    const auto laid = std::count_if(expected.begin(), expected.end(),
+                                    [](const auto& tile) { return !tile.empty(); });
+    IFE_CHECK(laid > 0);
+    IFE_CHECK(linked == static_cast<std::size_t>(laid));
+    std::printf("    v1_1_witness.test_slide: %zu cipher streams linked\n", linked);
 }
 
 // ---- 2. a newer writer's skew is not a hole ------------------------------ //
@@ -245,11 +341,12 @@ bool word_holds(const Recovery::Slot& s, std::size_t byte) {
     return byte >= s.seat && byte < s.seat + 8;
 }
 
-/// The bytes of a slot's word a flip in which must open it. A tile entry's SIZE
-/// is excluded: it is the stream's only length witness, so a SIZE that shrinks
-/// contradicts nothing -- as FastFHIR's census does not police a string's LENGTH.
+/// The bytes of a slot's word a flip in which must open it. A stream entry's
+/// SIZE is excluded: it is the stream's only length witness, so a SIZE that
+/// shrinks contradicts nothing -- as FastFHIR's census does not police a
+/// string's LENGTH.
 bool word_must_open(const Recovery::Slot& s, std::size_t byte) {
-    const std::size_t width = s.repr == Recovery::SlotRepr::TileEntry ? 5 : 8;
+    const std::size_t width = names_stream(s.repr) ? 5 : 8;
     return byte >= s.seat && byte < s.seat + width;
 }
 
@@ -265,11 +362,13 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
 
     // Which decided link each byte witnesses, from the clean census: the link
     // whose child's witnesses hold the byte, and the link whose word holds it.
-    // A block's witnesses are its VALIDATION and tag; a framed stream's, its
-    // frame's VALIDATION and TILE_INDEX; an unframed stream has none.
+    // A block's witnesses are its VALIDATION and tag; a framed tile stream's,
+    // its frame's VALIDATION and TILE_INDEX; an unframed tile stream and a
+    // cipher stream have none.
     std::vector<Offset> child_header_of(n, k::NULL_OFFSET), word_of(n, k::NULL_OFFSET);
     for (const Recovery::Edge& e : c0.edges) {
         std::size_t from = e.child, to = e.child + p::BlockHeader::HEADER_SIZE;
+        if (e.slot.repr == Recovery::SlotRepr::CipherStream) to = from;
         if (e.slot.repr == Recovery::SlotRepr::TileEntry) {
             const b::TILE_PIXEL_DATA frame{f.data(), e.child, f.size(), version};
             const bool framed = e.child >= b::TILE_PIXEL_DATA::header_size &&
@@ -308,7 +407,7 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
         // FILE_SUMMARY slot as much as the chain's (SB-1.1), and the clean
         // census decides only the chain's.
         if (const Offset damaged = child_header_of[byte];
-            damaged != k::NULL_OFFSET && pt.slot.repr != Recovery::SlotRepr::TileEntry) {
+            damaged != k::NULL_OFFSET && !names_stream(pt.slot.repr)) {
             const Recovery::Edge* owner = edge_at(c0, damaged);
             if (owner != nullptr && pt.slot.stored == owner->child)
                 return true;
@@ -320,15 +419,15 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
         }
         // A flipped word that lands exactly on another slot's child makes that
         // child claimed twice, and both slots open. A stream has an extent
-        // only its entry claims, so for tile entries landing ON is overlapping:
-        // a stream moved over its neighbour opens both.
+        // only its entry claims, so for stream entries landing ON is
+        // overlapping: a stream moved over its neighbour opens both.
         for (const Recovery::Point& q : c.points) {
             if (e == nullptr || q.kind != Recovery::PointKind::Open || q.slot.seat == pt.slot.seat ||
                 !word_holds(q.slot, byte))
                 continue;
             if (q.slot.stored == e->child)
                 return true;
-            if (q.slot.repr == Recovery::SlotRepr::TileEntry && e->slot.repr == Recovery::SlotRepr::TileEntry &&
+            if (names_stream(q.slot.repr) && names_stream(e->slot.repr) &&
                 q.slot.stored < e->child + e->slot.claim && e->child < q.slot.stored + q.slot.claim)
                 return true;
         }
@@ -389,6 +488,7 @@ void test_census_single_flips() {
         census_single_flip_sweep(ife_load_fixture(g_corpus_dir, name), name);
     census_single_flip_sweep(ife_builder_fixture(true), "Builder, frames");
     census_single_flip_sweep(ife_builder_fixture(false), "Builder, no frames");
+    census_single_flip_sweep(shared_model_slide(), "Builder, two cipher entries sharing a model");
 }
 
 }  // namespace
@@ -401,6 +501,7 @@ int main(int argc, char** argv) {
     g_corpus_dir = ife_corpus_dir(argv[1]);
 
     test_census_clean_file_is_one_attached_island();
+    test_census_links_each_cipher_stream();
     test_newer_writer_skew_is_not_a_hole();
     test_newer_writer_frame_skew_is_not_a_hole();
     test_a_file_before_frames_loses_no_frame();

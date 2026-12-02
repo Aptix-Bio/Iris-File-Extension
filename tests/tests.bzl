@@ -350,6 +350,7 @@ def ife_tests(
             "tests/ife_recovery_tests.cpp",
             "tests/ife_builder_fixture.hpp",
             "tests/ife_corpus_path.hpp",
+            "tests/ife_v11_fixture.hpp",
         ],
         copts = copts,
         size = "medium",

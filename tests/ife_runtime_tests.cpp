@@ -609,7 +609,8 @@ void test_reference_fields_name_every_edge() {
         IFE_CHECK(Iris::File::generate_file_map({f.data(), f.size()}, map).succeeded());
         for (const Offset at : w.reached) IFE_CHECK(map.count(at) == 1);
         for (const auto& [at, entry] : map) {
-            if (w.reached.count(at) || entry.type == MAP_ENTRY_TILE_PIXEL_DATA) continue;
+            if (w.reached.count(at) || entry.type == MAP_ENTRY_TILE_PIXEL_DATA ||
+                entry.type == MAP_ENTRY_CIPHER_STREAM) continue;
             const bool nested = entry.type == MAP_ENTRY_ATTRIBUTES ||
                                 entry.type == MAP_ENTRY_ATTRIBUTE_SIZES ||
                                 entry.type == MAP_ENTRY_ATTRIBUTE_BYTES;

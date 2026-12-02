@@ -99,6 +99,7 @@ const char* manifest_name(MapEntryType type) {
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_CODEBOOK:        return "CIPHER_CODEBOOK";
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ENTROPY_TABLES:  return "CIPHER_ENTROPY_TABLES";
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_STREAM_OFFSETS:  return "CIPHER_STREAM_OFFSETS";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_STREAM:          return "CIPHER_STREAM";
     }
     return nullptr;
 }
@@ -250,16 +251,20 @@ int main(int argc, char** argv) {
     // fact about how far the corpus has grown, and it grows by adding
     // fixtures, not by anything this test can do.
     //
-    // TILE_FRAME is excluded from the count on purpose. It is the optional
-    // 11-byte prefix on a tile stream, not one of the 24 blocks the
-    // specification defines, so counting it would report 24/24 while a real
+    // TILE_FRAME and CIPHER_STREAM are excluded from the count on purpose.
+    // One is the optional 11-byte prefix on a tile stream, the other a tile's
+    // headerless cipher stream; neither is one of the 24 blocks the
+    // specification defines, so counting them would report 24/24 while a real
     // block was still unreached -- which is the false green this whole test
-    // exists to prevent. It is reported on its own line instead.
-    const bool frame = reached.erase("TILE_FRAME") > 0;
+    // exists to prevent. Each is reported on its own line instead.
+    const bool frame  = reached.erase("TILE_FRAME") > 0;
+    const bool cipher = reached.erase("CIPHER_STREAM") > 0;
     std::printf("ife_corpus_tests: corpus reaches %zu of 24 block types\n",
                 reached.size());
     std::printf("ife_corpus_tests: tile frame (TILE_FRAME) %s\n",
                 frame ? "covered" : "NOT covered");
+    std::printf("ife_corpus_tests: cipher stream (CIPHER_STREAM) %s\n",
+                cipher ? "covered" : "NOT covered");
 
     if (g_failures) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -351,6 +351,7 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Recovery.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
+        ${IFE_SOURCE_DIR}/IFE_Parser.cpp
         ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp

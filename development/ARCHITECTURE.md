@@ -89,7 +89,7 @@ question keeps its row, with the date and the reason it closed.
 | ID | Question | Default |
 |---|---|---|
 | OD-R1 | Where does recovery's `apply` write? FastFHIR copies the stream into a `std::vector`; a slide is gigabytes. | Into a writable mapping the caller supplies (a clone or copy of the file). Recovery never writes the source. |
-| OD-R3 | One parent per block and per stream (H5). The spec does not forbid two tile entries sharing a stream, such as a deduplicated blank tile. | H5 is a hard constraint on the 16 declared edges and on tile entries, with a "shall not" for shared streams in the 1.1 draft. Nested attribute values are exempt: the format lets two share one structure (`test_shared_nested_structures_are_validated_once`). RB-0 found no sharing. *Amended 2026-11-28 (D32):* the declared edges are 22, and a `FILE_SUMMARY` slot repeats a chain link, so the census counts its agreeing claim as corroboration and its lone claim as the block's link, which keeps each block to one parent. |
+| OD-R3 | One parent per block and per stream (H5). The spec does not forbid two tile entries sharing a stream, such as a deduplicated blank tile. | H5 is a hard constraint on the 16 declared edges and on tile entries, with a "shall not" for shared streams in the 1.1 draft. Nested attribute values are exempt: the format lets two share one structure (`test_shared_nested_structures_are_validated_once`). RB-0 found no sharing. *Amended 2026-11-28 (D32):* the declared edges are 22, and a `FILE_SUMMARY` slot repeats a chain link, so the census counts its agreeing claim as corroboration and its lone claim as the block's link, which keeps each block to one parent. *Amended 2026-12-02 (D36, R-10.20.7):* one block may fill a slot in several cipher entries, so a child only cipher-entry slots claim keeps its first claim, as a nested value's does. |
 | OD-R4 | `FILE_REVISION` implies in-place edits, which leave superseded blocks with valid witnesses. | Treat them as orphans; RB-5 adds a test that a superseded block is never attached. No writer edits in place today. |
 | OD-R5 | Recovery's public shape. | FastFHIR's: `Recovery(const FileAccessInfo&)` with `census` / `recover` / `apply`, in `IFE_Recovery.hpp` (advanced tier). `RepairClass` becomes FastFHIR's seven. |
 | OD-T1 | Which focal plane a `TILE_ENCODING_AV1` stream codes as its key (in-focus) frame, and how the decode order of its shown frames maps to focal depth. | Unspecified: the specification says both are open, and no field (such as a key-plane index) or ordering rule is added until the maintainer decides. No writer emits AV1 tiles yet. |
@@ -325,7 +325,11 @@ u64 self-offset and `0x55xx` tag, and frames only by an exact u40 self-offset
 with a plausible `TILE_INDEX` and `Z_PLANES`; `Recovery::census()` takes the
 scan's blocks as anchors, chains each hole from where it starts, and opens a
 question for every reference a flip damages. `generate_file_map` and the
-census read references through one walk, `slots_of()`. The read-path damage
+census read references through one walk, `slots_of()`. A cipher stream is
+charged to the `CIPHER_STREAM_OFFSETS` entry that names it and judged by its
+place alone, as an unframed tile stream is; since a cipher run's streams lie
+right after the entries naming them, a stream the array before it names counts
+as that array's boundary however its stamp was damaged. The read-path damage
 sweep (`ife_damage_sweep_tests`, RB-1) holds every public read entry point
 inside the file for every single-bit flip of every fixture.
 

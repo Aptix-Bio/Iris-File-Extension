@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -428,8 +429,9 @@ struct ArrayGeometry {
 /// Every slot of the block at `__at`, read as `__tag`, appended to `__slots`.
 /// The one reading generate_file_map and the recovery census share (FastFHIR's
 /// slots_of): the block's reference fields from reference_fields_view(), one
-/// TileEntry per entry of a tile offsets array, and one Nested slot per offset
-/// in an attributes structure's nested values. An array's entries are laid out
+/// TileEntry per entry of a tile offsets array, one CipherStream per entry of a
+/// cipher stream offsets array, and one Nested slot per offset in an attributes
+/// structure's nested values. An array's entries are laid out
 /// by `__geometry` when one is given, by its stamp otherwise, and read only as
 /// far as the file holds them -- never by the stamped COUNT alone. No word is
 /// read past the end of the file.
@@ -451,20 +453,22 @@ inline void slots_of(const BYTE* __base, Size __size, std::uint32_t __version, O
             readable = primitives::ArrayHeader::readable(__h.entries_begin(), __size, g.stride,
                                                          g.count, read_width<Entry>(__version, g.stride));
             entries = __h.entries_begin();
-            // A tile entry names a headerless stream, so it is no `points_to`
-            // field: it is read here, from the same geometry.
-            if (__tag == constants::RecoveryCodes::RECOVER_TILE_OFFSETS)
+            // A tile entry and a cipher stream entry each name a headerless
+            // stream, so neither is a `points_to` field: they are read here,
+            // from the same geometry, keyed on the block's type.
+            using Handle = std::remove_cvref_t<decltype(__h)>;
+            constexpr bool tiles = std::is_same_v<Handle, b::TILE_OFFSETS>;
+            if constexpr (tiles || std::is_same_v<Handle, b::CIPHER_STREAM_OFFSETS>)
                 for (std::uint32_t i = 0; i < readable; ++i) {
                     const Entry entry{__base, __h.entries_begin() + Size{i} * g.stride, __size,
                                       static_cast<std::uint16_t>(g.stride), __version};
-                    // Keyed on the block's type, since another array can carry
-                    // an OFFSET and a SIZE (CIPHER_ENTRIES, CIPHER_STREAM_OFFSETS)
-                    // that this tile path does not read.
-                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(__h)>, b::TILE_OFFSETS>)
-                        __slots.push_back({.parent = __at, .seat = entry.__offset,
-                                         .repr = Recovery::SlotRepr::TileEntry,
-                                         .stored = entry.offset(), .nullable = true, .index = i,
-                                         .claim = entry.size_field()});
+                    // A cipher stream entry's fields are 1.1's, empty in an older file.
+                    const std::optional<std::uint64_t> stored = entry.offset();
+                    const std::optional<std::uint32_t> claim  = entry.size_field();
+                    if (!stored || !claim) continue;
+                    __slots.push_back({.parent = __at, .seat = entry.__offset,
+                                     .repr = tiles ? Recovery::SlotRepr::TileEntry : Recovery::SlotRepr::CipherStream,
+                                     .stored = *stored, .nullable = true, .index = i, .claim = *claim});
                 }
         }
         for (const Abstraction::FieldInfo& f : fields) {
@@ -498,6 +502,20 @@ inline void slots_of(const BYTE* __base, Size __size, std::uint32_t __version, O
                                  .repr   = Recovery::SlotRepr::Nested, .stored = slice.item(i),
                                  .expect = constants::RecoveryCodes::RECOVER_ATTRIBUTES});
     }
+}
+
+/// The map entry a slot's stream is recorded as, or MAP_ENTRY_UNDEFINED for a
+/// slot that names a block, which carries its own tag. A switch with no
+/// default, so a new kind of slot is a compiler diagnostic here.
+/// RTM Recovery_01 (R-10.20.7)
+inline Abstraction::MapEntryType stream_entry(Recovery::SlotRepr repr) noexcept {
+    switch (repr) {
+        case Recovery::SlotRepr::TileEntry:    return Abstraction::MAP_ENTRY_TILE_PIXEL_DATA;
+        case Recovery::SlotRepr::CipherStream: return Abstraction::MAP_ENTRY_CIPHER_STREAM;
+        case Recovery::SlotRepr::Absolute:
+        case Recovery::SlotRepr::Nested:       break;
+    }
+    return Abstraction::MAP_ENTRY_UNDEFINED;
 }
 
 /// Record one block, keyed by offset. `size` is what the block occupies,

@@ -166,7 +166,8 @@ namespace {
 void   chain_hole(Board& B, const Gap& hole);
 bool   abuts(const Board& B, uint64_t at, uint64_t length);
 bool   meets_both(const Board& B, uint64_t at, uint64_t length);
-Size   array_header(const Board& B, Offset off, k::RecoveryCodes tag);
+struct Shape { Size header = 0, entry = 0; };
+Shape  array_shape(const Board& B, Offset off, k::RecoveryCodes tag);
 Size   supported_extent(const Board& B, Offset off, k::RecoveryCodes tag);
 bool   overlaps(const Board& B, uint64_t at, uint64_t length);
 bool   read_slots(const Board& B, Offset off, k::RecoveryCodes tag, std::vector<Recovery::Slot>& out,
@@ -187,6 +188,7 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
         B.cover.emplace(off, entry.size);
         if (entry.type != Abstraction::MAP_ENTRY_FILE_HEADER &&
             entry.type != Abstraction::MAP_ENTRY_TILE_PIXEL_DATA &&
+            entry.type != Abstraction::MAP_ENTRY_CIPHER_STREAM &&
             entry.type != Abstraction::MAP_ENTRY_TILE_FRAME)
             B.anchors.emplace(off, Anchor{Abstraction::recovery_for(entry.type), false, true});
     }
@@ -200,23 +202,25 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
             B.holes.push_back(g);
     }
     // A block tiles when its end meets the next thing in the file -- a block
-    // that vouches for itself, a lost one the chain placed there, a tile stream
-    // or frame -- or the end of the file, or a newer writer's benign trailing
-    // run. A gap is no evidence: gaps are measured from these same extents, so
-    // an extent that is too short always leaves one starting exactly where it
-    // ends.
+    // that vouches for itself, a lost one the chain placed there, a tile or
+    // cipher stream, a frame -- or the end of the file, or a newer writer's
+    // benign trailing run. A gap is no evidence: gaps are measured from these
+    // same extents, so an extent that is too short always leaves one starting
+    // exactly where it ends.
     // Only a corroborated position is a boundary (FastFHIR counts only a block
     // that vouches for itself and tiles). A stream has no self-offset, so it
     // counts when it meets both neighbours, as every stream a writer laid down
     // does; one a damaged entry moved rarely meets even one. Decided first,
     // because the array extents below are measured against these boundaries.
     for (const auto& [off, entry] : scan_map)
-        if (entry.type == Abstraction::MAP_ENTRY_TILE_PIXEL_DATA && !meets_both(B, off, entry.size))
+        if ((entry.type == Abstraction::MAP_ENTRY_TILE_PIXEL_DATA ||
+             entry.type == Abstraction::MAP_ENTRY_CIPHER_STREAM) &&
+            !meets_both(B, off, entry.size))
             B.loose.insert(off);
     // An array covers what its bytes support, decided now that the streams
     // after it are charged: a stamp that damage inflated must not swallow them.
     for (const auto& [off, a] : B.anchors)
-        if (array_header(B, off, a.tag) != 0)
+        if (array_shape(B, off, a.tag).header != 0)
             B.cover[off] = supported_extent(B, off, a.tag);
     for (auto& [off, a] : B.anchors) {
         const uint64_t end = off + B.cover.at(off);
@@ -265,16 +269,18 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
     // words is right and the census cannot say which, so both open and a
     // cycle weighs them. A header slot keeps its claim, because it is the one
     // slot allowed to name its child, and the other word is the damage. Nested
-    // attribute values may legitimately share a structure, so a child only
-    // they claim keeps its first claim. A FILE_SUMMARY slot repeats a link the
+    // attribute values may legitimately share a structure, and the cipher's
+    // entries a block (R-10.20.7, RTM Recovery_01; D36), so a child only such
+    // slots claim keeps its first claim. A FILE_SUMMARY slot repeats a link the
     // chain holds (SB-1.1, RTM Wire_14): where another slot also claims the
     // child, the summary's agreement is corroboration, and it steps aside
     // without opening a question; where it claims a child alone, the chain's
     // own link was lost, and the summary's claim stands.
-    const auto mirrors = [&B, &intact](size_t i) {
+    const auto parented_by = [&B, &intact](size_t i, k::RecoveryCodes tag) {
         const auto parent = B.anchors.find(intact[i].slot.parent);
-        return parent != B.anchors.end() && parent->second.tag == k::RecoveryCodes::RECOVER_FILE_SUMMARY;
+        return parent != B.anchors.end() && parent->second.tag == tag;
     };
+    const auto mirrors = [&parented_by](size_t i) { return parented_by(i, k::RecoveryCodes::RECOVER_FILE_SUMMARY); };
     std::vector<bool> dropped(intact.size(), false);
     for (auto& [child, claimants] : contested) {
         for (const size_t i : claimants)
@@ -283,7 +289,8 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
         if (claimants.size() < 2)
             continue;
         const bool shared = std::all_of(claimants.begin(), claimants.end(), [&](size_t i) {
-            return intact[i].slot.repr == Recovery::SlotRepr::Nested;
+            return intact[i].slot.repr == Recovery::SlotRepr::Nested ||
+                   parented_by(i, k::RecoveryCodes::RECOVER_CIPHER_ENTRIES);
         });
         for (const size_t i : claimants) {
             if (shared || (i == claimants.front() && intact[i].slot.parent == HEADER_PARENT))
@@ -346,17 +353,28 @@ uint64_t next_block_after(const Board& B, uint64_t off) {
 
 // ---- arrays: the geometry the bytes support ----
 
-// The header an array of `tag` has before its entries.
-Size array_header(const Board& B, Offset off, k::RecoveryCodes tag) {
-    return b::with_block(tag, B.base, off, B.size, B.version, Size{0}, [](const auto& h) -> Size {
-        if constexpr (requires { h.entries_begin(); h.stride(); }) return std::remove_cvref_t<decltype(h)>::header_size_at(h.__version);
-        return 0;   // a block, or a byte array: no entries
+// The header an array of `tag` has before its entries, and the size the file's
+// version writes each entry at; both zero for a block or a byte array.
+Shape array_shape(const Board& B, Offset off, k::RecoveryCodes tag) {
+    return b::with_block(tag, B.base, off, B.size, B.version, Shape{}, [&B](const auto& h) {
+        if constexpr (requires { h.entries_begin(); h.stride(); }) {
+            using Entry = std::remove_cvref_t<decltype(h.entry(0))>;
+            return Shape{std::remove_cvref_t<decltype(h)>::header_size_at(B.version), Entry::entry_size_at(B.version)};
+        }
+        return Shape{};
     });
 }
 
 ArrayGeometry stamped(const Board& B, Offset off) {
     return {load<std::uint16_t>(B.base + off + p::ArrayHeader::STRIDE),
             load<std::uint32_t>(B.base + off + p::ArrayHeader::COUNT)};
+}
+
+// The width an array's entries are read at: the one the file's version writes
+// -- or, in a newer file, the stamp when it is wider, since a newer element may
+// be longer and only the stamp says by how much.
+Size entry_width(const Board& B, Offset off, const Shape& shape) {
+    return B.newer_file ? std::max<Size>(stamped(B, off).stride, shape.entry) : shape.entry;
 }
 
 // Does the entry at `entry` name a child every witness of which holds? A word
@@ -382,25 +400,16 @@ bool names_an_entry(const Board& B, k::RecoveryCodes tag, uint64_t entry) {
 // The geometry the bytes around an array support, or nothing when they do not
 // settle it (FastFHIR's derive). An array's entries carry no witnesses of their
 // own, so its count is checked against the file instead: the entries end at the
-// next block. The width is the one the file's version writes -- or, in a newer
-// file, the stamp when it is wider, since a newer element may be longer and
-// only the stamp says by how much. FastFHIR also special-cases an entry word
+// next block, read at entry_width(). FastFHIR also special-cases an entry word
 // flipped into its own address, which its scan records as a block; IFE's scan
 // records only a block whose tag it knows, so no entry word ends the entries.
 std::optional<ArrayGeometry> derive(const Board& B, Offset off, k::RecoveryCodes tag) {
-    struct Shape { Size header = 0, entry = 0; };
-    const Shape shape = b::with_block(tag, B.base, off, B.size, B.version, Shape{}, [&B](const auto& h) {
-        if constexpr (requires { h.entries_begin(); h.stride(); }) {
-            using Entry = std::remove_cvref_t<decltype(h.entry(0))>;
-            return Shape{std::remove_cvref_t<decltype(h)>::header_size_at(B.version), Entry::entry_size_at(B.version)};
-        }
-        return Shape{};
-    });
+    const Shape         shape   = array_shape(B, off, tag);
     const ArrayGeometry st      = stamped(B, off);
     const uint64_t      entries = static_cast<uint64_t>(off) + shape.header;
     if (shape.entry == 0 || !in_extent(entries, 0, B.size))
         return std::nullopt;
-    const Size     width = B.newer_file ? std::max<Size>(st.stride, shape.entry) : shape.entry;
+    const Size     width = entry_width(B, off, shape);
     const uint64_t limit = next_block_after(B, off);
     if (limit < entries)
         return std::nullopt;
@@ -431,7 +440,7 @@ std::optional<ArrayGeometry> derive(const Board& B, Offset off, k::RecoveryCodes
 // FastFHIR charges an array of blocks its header only, for the same reason: a
 // stamp that damage inflated must not swallow what follows.
 Size supported_extent(const Board& B, Offset off, k::RecoveryCodes tag) {
-    const Size header = array_header(B, off, tag);
+    const Size header = array_shape(B, off, tag).header;
     const std::optional<ArrayGeometry> g = derive(B, off, tag);
     return g ? header + g->stride * g->count : header;
 }
@@ -464,7 +473,7 @@ bool read_slots(const Board& B, Offset off, k::RecoveryCodes tag, std::vector<Re
         // not settle is read no further than the next block.
         ArrayGeometry read = g ? ArrayGeometry{g->stride, std::min(g->count, st.count)} : st;
         if (!g) {
-            const uint64_t entries = off + array_header(B, off, tag);
+            const uint64_t entries = off + array_shape(B, off, tag).header;
             const uint64_t limit   = next_block_after(B, off);
             read.count = limit < entries || read.stride == 0
                              ? 0 : static_cast<uint32_t>(std::min<uint64_t>(read.count, (limit - entries) / read.stride));
@@ -533,32 +542,66 @@ bool abuts(const Board& B, uint64_t at, uint64_t length) {
     return meets_before(B, at) || meets_after(B, at + length);
 }
 
+// RTM Recovery_01 (R-10.20.7)
+// Whether a stream at [at, at + length) meets both neighbours, so that its
+// place corroborates it. Before it, something ends exactly at `at` -- or the
+// array charged last before `at` names this stream from one of its own
+// entries, and `at` is where a whole entry of it would end. An array's COUNT
+// and STRIDE are claims derive() weighs, so a stamp that damage moved, whether
+// it now runs across the stream or past the file's end (and the scan sized the
+// array by its header), is no evidence against the streams laid right after
+// the entries that name them, as a cipher run's streams are. A stream another
+// array names, moved there by a flipped word, stays loose.
 bool meets_both(const Board& B, uint64_t at, uint64_t length) {
-    return meets_before(B, at) && meets_after(B, at + length);
+    if (!meets_after(B, at + length))
+        return false;
+    if (meets_before(B, at))
+        return true;
+    auto before = B.cover.lower_bound(static_cast<Offset>(at));
+    if (before == B.cover.begin())
+        return false;
+    --before;
+    const auto a = B.anchors.find(before->first);
+    if (a == B.anchors.end())
+        return false;
+    const Shape    shape   = array_shape(B, before->first, a->second.tag);
+    const uint64_t entries = static_cast<uint64_t>(before->first) + shape.header;
+    if (shape.entry == 0 || at < entries || (at - entries) % entry_width(B, before->first, shape) != 0)
+        return false;
+    std::vector<Recovery::Slot> slots;
+    slots_of(B.base, B.size, B.version, before->first, a->second.tag, slots);
+    return std::any_of(slots.begin(), slots.end(), [at](const Recovery::Slot& s) {
+        return stream_entry(s.repr) != Abstraction::MAP_ENTRY_UNDEFINED && s.stored == at;
+    });
 }
 
-// A tile entry names a stream, which carries no header. Its witnesses are its
-// place in the file -- it starts inside nothing, runs across nothing, and never
-// where a block vouches for itself -- and
-// its frame, where it has one (CLAUDE.md, "TILE_PIXEL_DATA grows backwards"): a
-// frame that holds must name this entry's tile, and one that took a flip leaves
-// a hole where it stood. A stream that meets neither neighbour is not where its
-// writer put it. With no frame and a clean place, the entry is believed. Its
-// SIZE has no second witness.
-Judged judge_tile(const Board& B, const Recovery::Slot& s) {
+// RTM Recovery_01 (R-10.20.7)
+// A tile entry and a cipher stream entry each name a stream, which carries no
+// header. Its witnesses are its place in the file -- it starts inside nothing,
+// runs across nothing, and never where a block vouches for itself -- and, for a
+// tile, its frame where it has one (CLAUDE.md, "TILE_PIXEL_DATA grows
+// backwards"): a frame that holds must name this entry's tile, and one that
+// took a flip leaves a hole where it stood. A cipher stream has no frame. A
+// stream that meets neither neighbour is not where its writer put it. With no
+// frame and a clean place, the entry is believed. Its SIZE has no second
+// witness.
+Judged judge_stream(const Board& B, const Recovery::Slot& s) {
     if (s.stored == k::NULL_TILE)
         return {};
     const b::FILE_HEADER header = versioned_root(B.base, B.size);
     if (s.stored < header.extent() || !in_extent(s.stored, s.claim, B.size) ||
         B.anchors.contains(static_cast<Offset>(s.stored)) || overlaps(B, s.stored, s.claim))
         return {Reading::Dangling, static_cast<Offset>(s.stored)};
-    const b::TILE_PIXEL_DATA frame{B.base, static_cast<Offset>(s.stored), B.size, B.version};
-    if (frame.in_bounds() &&
-        frame.validation() == s.stored + b::TILE_PIXEL_DATA::offset::VALIDATION)
-        return {frame.tile_index() == s.index ? Reading::Intact : Reading::Dangling,
-                static_cast<Offset>(s.stored)};
-    const bool placed = !lost_frame(B, s.stored) && abuts(B, s.stored, s.claim);
-    return {placed ? Reading::Intact : Reading::Dangling, static_cast<Offset>(s.stored)};
+    if (s.repr == Recovery::SlotRepr::TileEntry) {
+        const b::TILE_PIXEL_DATA frame{B.base, static_cast<Offset>(s.stored), B.size, B.version};
+        if (frame.in_bounds() &&
+            frame.validation() == s.stored + b::TILE_PIXEL_DATA::offset::VALIDATION)
+            return {frame.tile_index() == s.index ? Reading::Intact : Reading::Dangling,
+                    static_cast<Offset>(s.stored)};
+        if (lost_frame(B, s.stored))
+            return {Reading::Dangling, static_cast<Offset>(s.stored)};
+    }
+    return {abuts(B, s.stored, s.claim) ? Reading::Intact : Reading::Dangling, static_cast<Offset>(s.stored)};
 }
 
 // What a slot's bytes say on their own.
@@ -570,7 +613,8 @@ Judged judge(const Board& B, const Recovery::Slot& s) {
                 return {s.nullable ? Reading::Absent : Reading::Dangling, k::NULL_OFFSET};
             return settle(B, s.stored, s.expect);
         case Recovery::SlotRepr::TileEntry:
-            return judge_tile(B, s);
+        case Recovery::SlotRepr::CipherStream:
+            return judge_stream(B, s);
     }
     return {};
 }
@@ -692,7 +736,8 @@ Census take_census_of(const BYTE* base, Size size) {
 // them; chunks overlap by a header's width so a block on a boundary is seen.
 //
 // A tile stream has no self-offset, so it is charged to the self-validating
-// tile offsets entry that names it, with its frame where one holds. The frame
+// tile offsets entry that names it, with its frame where one holds; a cipher
+// stream, to the self-validating cipher stream offsets entry. The frame
 // SEARCH -- frames of streams whose entries are lost -- is the solver's
 // (RB-6): a bare 40-bit self-offset is too weak to scan for.
 FileMap scan_bytes(const BYTE* base, Size size) {
@@ -755,8 +800,8 @@ FileMap scan_bytes(const BYTE* base, Size size) {
         }
 
     // The streams are charged through the census's own reading of each tile
-    // offsets array -- under the geometry the bytes support, so a flipped
-    // STRIDE or COUNT charges the streams the entries really name.
+    // and cipher stream offsets array -- under the geometry the bytes support,
+    // so a flipped STRIDE or COUNT charges the streams the entries really name.
     //
     // What the scan is certain of is the header, which the magic vouches for,
     // and each block's signature, which its self-offset does. A block's extent
@@ -770,7 +815,8 @@ FileMap scan_bytes(const BYTE* base, Size size) {
     }
     std::vector<Slot> slots;
     for (const auto& [off, a] : B.anchors)
-        if (a.tag == k::RecoveryCodes::RECOVER_TILE_OFFSETS)
+        if (a.tag == k::RecoveryCodes::RECOVER_TILE_OFFSETS ||
+            a.tag == k::RecoveryCodes::RECOVER_CIPHER_STREAM_OFFSETS)
             read_slots(B, off, a.tag, slots, nullptr);
     // A stream that would start inside, or run across, what the scan is certain
     // of is not charged: a flipped entry must not take the bytes of the header
@@ -785,8 +831,10 @@ FileMap scan_bytes(const BYTE* base, Size size) {
     {
         for (const Slot& s : slots) {
             if (s.stored == k::NULL_TILE || s.claim == 0 || !in_extent(s.stored, s.claim, size) ||
-                !charge(static_cast<Offset>(s.stored), s.claim, Abstraction::MAP_ENTRY_TILE_PIXEL_DATA))
+                !charge(static_cast<Offset>(s.stored), s.claim, stream_entry(s.repr)))
                 continue;
+            if (s.repr != Recovery::SlotRepr::TileEntry)
+                continue;   // a cipher stream carries no frame
             const b::TILE_PIXEL_DATA frame{base, static_cast<Offset>(s.stored), size, header.__version};
             if (frame.in_bounds() &&
                 frame.validation() == s.stored + b::TILE_PIXEL_DATA::offset::VALIDATION &&
