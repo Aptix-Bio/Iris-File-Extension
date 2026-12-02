@@ -163,6 +163,10 @@ flowchart LR
     MathJax puts on its glyphs, which prawn-svg 0.34.2 draws as a hairline that
     makes every equation read as bold; it refuses to load beside any other
     version of either gem, so an upgrade rechecks the fix.
+19. **A draft pull request runs no CI.** Every job in `ci.yml` is skipped while
+    the pull request is a draft, and the `ready_for_review` event starts its
+    first run, since runner time is spent only where a result is wanted; the
+    review bot skips drafts already (rule 14).
 
 ## CI jobs
 
