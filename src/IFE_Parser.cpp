@@ -99,7 +99,13 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
         // The entry serving this layer, and the stream offsets in its slot. A
         // tile's place among its entry's tiles counts from FIRST_LAYER's first.
         const b::FILE_HEADER    header  = versioned_root(m_info.file_ptr, m_info.file_size);
-        const b::CIPHER         cipher  = header.tile_table_offset().cipher_offset();
+        const b::CIPHER cipher = header.tile_table_offset().cipher_offset();
+        // An optional slot: NULL_OFFSET is no cipher, and anything else must be
+        // the block it claims before a field of it is read, so a damaged one is
+        // refused rather than read past or taken for absent.
+        if (cipher.__offset != k::NULL_OFFSET && !cipher)
+            throw Failure(FileError::CONFORMANCE, "IFE Parser: the codec cipher at " +
+                                                      std::to_string(cipher.__offset) + " does not validate");
         const b::CIPHER_ENTRIES entries = cipher.__offset == k::NULL_OFFSET ? b::CIPHER_ENTRIES{}
                                                                             : cipher.entries_offset();
         b::CIPHER_STREAM_OFFSETS streams;

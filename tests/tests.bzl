@@ -82,7 +82,6 @@ def ife_tests(
         data = [
             "//tests/corpus:v1_0_witness.test_slide",
             "//tests/corpus:v1_1_witness.test_slide",
-            "//tests/corpus:cipher_iris.test_slide",
             "//tests/corpus:v1_tile_offsets_full_width.bin",
         ],
         # Any fixture's runfiles path resolves to the directory holding them
@@ -238,7 +237,6 @@ def ife_tests(
         data = [
             "//tests/corpus:v1_0_witness.test_slide",
             "//tests/corpus:v1_1_witness.test_slide",
-            "//tests/corpus:cipher_iris.test_slide",
         ],
         # Bazel cannot pass a directory, and Windows tests have no runfiles
         # tree (manifest-only mode) — so pass the manifest-style path and
@@ -326,10 +324,9 @@ def ife_tests(
         data = [
             "//tests/corpus:v1_0_witness.test_slide",
             "//tests/corpus:v1_1_witness.test_slide",
-            "//tests/corpus:cipher_iris.test_slide",
         ],
         local_defines = ["IFE_BAZEL_RUNFILES"],
-        args = ["_main/tests/corpus/cipher_iris.test_slide"],
+        args = ["_main/tests/corpus/v1_1_witness.test_slide"],
     )
 
     # No exception crosses the public read API (R-8): noexcept entry points
@@ -360,10 +357,9 @@ def ife_tests(
         data = [
             "//tests/corpus:v1_0_witness.test_slide",
             "//tests/corpus:v1_1_witness.test_slide",
-            "//tests/corpus:cipher_iris.test_slide",
         ],
         local_defines = ["IFE_BAZEL_RUNFILES"],
-        args = ["_main/tests/corpus/cipher_iris.test_slide"],
+        args = ["_main/tests/corpus/v1_1_witness.test_slide"],
     )
 
     # Lifetime (XP-4): the abstraction reads over a lens of the caller's

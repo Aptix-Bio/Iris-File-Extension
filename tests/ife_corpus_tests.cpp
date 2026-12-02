@@ -251,12 +251,12 @@ int main(int argc, char** argv) {
     // fixtures, not by anything this test can do.
     //
     // TILE_FRAME is excluded from the count on purpose. It is the optional
-    // 11-byte prefix on a tile stream, not one of the 19 blocks the
-    // specification defines, so counting it would report 19/19 while a real
+    // 11-byte prefix on a tile stream, not one of the 24 blocks the
+    // specification defines, so counting it would report 24/24 while a real
     // block was still unreached -- which is the false green this whole test
     // exists to prevent. It is reported on its own line instead.
     const bool frame = reached.erase("TILE_FRAME") > 0;
-    std::printf("ife_corpus_tests: corpus reaches %zu of 19 block types\n",
+    std::printf("ife_corpus_tests: corpus reaches %zu of 24 block types\n",
                 reached.size());
     std::printf("ife_corpus_tests: tile frame (TILE_FRAME) %s\n",
                 frame ? "covered" : "NOT covered");
