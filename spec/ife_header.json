@@ -32,40 +32,34 @@
       "summary": "Adds Z-stacked focal planes, a configurable tile length, the AV1 tile encoding, a clinical metadata stream that alone carries patient identity, an optional file summary for readers that fetch byte ranges, and the codec cipher's directory of ONNX models, codebooks, entropy tables and per-tile cipher streams.",
       "changes": [
         {
-          "text": "Tile encoding value 3 is reassigned from AVIF to TILE_ENCODING_AV1 (decided 2026-11-25): a bare AV1 sequence in the Low Overhead Bitstream Format with no container, one shown frame per focal plane, a single-plane tile one key frame. No file in use carries the AVIF tile encoding, so the value is reassigned in place; this exception to append-only was sanctioned by the specification's owner and is recorded in tests/wire/README.md. IMAGE_ENCODING_AVIF, for associated images, is unchanged.",
+          "text": "Tile encoding value 3 is reassigned from AVIF to TILE_ENCODING_AV1: a bare AV1 sequence in the Low Overhead Bitstream Format with no container, one shown frame per focal plane, a single-plane tile one key frame. No file in use carries the AVIF tile encoding, so the value is reassigned in place, an exception to append-only. IMAGE_ENCODING_AVIF, for associated images, is unchanged.",
           "sections": [
             "ife-tile-table",
             "ife-tile-av1"
           ]
         },
         {
-          "text": "FILE_HEADER grows from 38 to 46 bytes to carry SUMMARY_OFFSET, so a 1.1 writer emits the 46-byte header and a draft 1.1 file written with the 38-byte header must be rewritten. The offset points at the optional FILE_SUMMARY block (decided 2026-11-26, amended 2026-11-28, so a reader that fetches byte ranges can open a slide in two requests): the summary lists the offset and size of the tile table, the layer extents, the tile offsets, the metadata and the ICC profile. An encoder should place it right after the header; a reader checks it against the offset chain, which is authoritative.",
+          "text": "FILE_HEADER grows from 38 to 46 bytes to carry SUMMARY_OFFSET, the offset of the optional FILE_SUMMARY block, so that a reader that fetches byte ranges can open a slide in two requests: the summary lists the offset and size of the tile table, the layer extents, the tile offsets, the metadata and the ICC profile, and the range of the codec cipher's run. An encoder should place it right after the header; a reader checks it against the offset chain, which is authoritative.",
           "sections": [
             "ife-file-header",
             "ife-file-summary"
           ]
         },
         {
-          "text": "Tile encoding values 4 and 5, which an earlier draft of 1.1 assigned to GPU block-compressed tiles, are undefined, as 0 is (decided 2026-11-28, because neither reaches JPEG's size at the same quality on tissue; defined as undefined on 2026-11-29, so no value a reader meets is left without a meaning): a writer shall not store either, and a reader shall refuse a tile table that declares an undefined tile encoding in a file of a version it implements, naming the value; in a newer file such a value may be one that version assigns, and is left to the decoder. No file in use carries either value, so they leave the draft's group outright; this exception to append-only was sanctioned by the specification's owner and is recorded in tests/wire/README.md. TILE_TABLE.MIP_LEVELS, added for those encodings' mip levels, leaves the draft's TILE_TABLE group with them (decided 2026-11-29), so the 1.1 TILE_TABLE is 46 bytes; a draft 1.1 file written with the 48-byte table must be rewritten.",
+          "text": "Every tile encoding value the table does not list is undefined, as 0 is: a writer shall not store one, and a reader shall refuse a tile table that declares one in a file of a version it implements, naming the value. In a newer file such a value may be one that version assigns, and is left to the decoder.",
           "sections": [
             "ife-tile-table"
           ]
         },
         {
-          "text": "The codec cipher, reserved in 1.0, may accompany any tile encoding (decided 2026-12-02): IFE 1.0 required TILE_TABLE.CIPHER_OFFSET to be NULL_OFFSET unless the encoding was TILE_ENCODING_IRIS, and 1.1 removes that requirement. No reader has enforced it and every reader to date ignores the block's contents, so a 1.0 reader of a 1.1 file is unaffected; this exception to a ratified requirement was sanctioned by the specification's owner.",
+          "text": "The codec cipher, reserved in 1.0, may accompany any tile encoding: IFE 1.0 required TILE_TABLE.CIPHER_OFFSET to be NULL_OFFSET unless the encoding was TILE_ENCODING_IRIS, and 1.1 removes that requirement. No reader enforced it and every reader to date ignores the block's contents, so a 1.0 reader of a 1.1 file is unaffected.",
           "sections": [
             "ife-tile-table",
             "ife-cipher"
           ]
         },
         {
-          "text": "FILE_SUMMARY grows by CIPHER_RUN_OFFSET and CIPHER_RUN_SIZE (decided 2026-12-02), the range an encoder should give the codec cipher and its payloads, so a draft 1.1 file written with the shorter summary must be rewritten.",
-          "sections": [
-            "ife-file-summary"
-          ]
-        },
-        {
-          "text": "The codec cipher gains its directory (decided 2026-12-02): CIPHER_ENTRIES, one entry for each range of layers, with a slot for each block those layers use, the ONNX model, the codebook, its entropy tables and the cipher stream offsets, every block defined openly so that any reader can decode what a slide carries. A tile's VQ index stream is rANS-coded in lanes over a 32-bit state with 16-bit refills; a reader may draw the tiles without the cipher.",
+          "text": "The codec cipher gains its directory: CIPHER_ENTRIES, one entry for each range of layers, with a slot for each block those layers use, the ONNX model, the codebook, its entropy tables and the cipher stream offsets, every block defined openly so that any reader can decode what a slide carries. A tile's VQ index stream is rANS-coded in lanes over a 32-bit state with 16-bit refills; a reader may draw the tiles without the cipher.",
           "sections": [
             "ife-cipher",
             "ife-cipher-entries",
@@ -92,29 +86,23 @@
           ]
         },
         {
-          "text": "A clinical metadata block, reached from METADATA.CLINICAL_OFFSET, carries the patient, the request and the interpretation as one stream whose serialization (HL7 v2, FHIR as JSON, or FastFHIR) an ENCODING field declares (decided 2026-11-24). Patient identity belongs in this stream alone, under every attribute FORMAT, so dropping the stream de-identifies the slide; laboratory metadata stays key-value in the attribute arrays.",
+          "text": "A clinical metadata block, reached from METADATA.CLINICAL_OFFSET, carries the patient, the request and the interpretation as one stream whose serialization (HL7 v2, FHIR as JSON, or FastFHIR) an ENCODING field declares. Patient identity belongs in this stream alone, under every attribute FORMAT, so dropping the stream de-identifies the slide; laboratory metadata stays key-value in the attribute arrays.",
           "sections": [
             "ife-clinical-metadata",
             "ife-metadata"
           ]
         },
         {
-          "text": "METADATA_I2S means Iris Interoperability Specification conformance, with the I2S version in ATTRIBUTES.VERSION packed as major << 8 | minor (decided 2026-11-25, so a writer and a reader pack the two halves alike); its attributes hold only facts of the slide fixed when it was scanned.",
+          "text": "METADATA_I2S means Iris Interoperability Specification conformance, with the I2S version in ATTRIBUTES.VERSION packed as major << 8 | minor, so a writer and a reader pack the two halves alike; its attributes hold only facts of the slide fixed when it was scanned.",
           "sections": [
             "ife-attributes"
           ]
         },
         {
-          "text": "IMAGE_ENCODING_PNG and ANNOTATION_PNG are retired through the new deprecated marking (decided 2026-11-24, so readers and writers implement fewer encodings): their values stay assigned, writers shall not emit them, a reader may refuse one by naming it, and SVG is the preferred annotation encoding.",
+          "text": "IMAGE_ENCODING_PNG and ANNOTATION_PNG are retired through the new deprecated marking, so that readers and writers implement fewer encodings: their values stay assigned, writers shall not emit them, a reader may refuse one by naming it, and SVG is the preferred annotation encoding.",
           "sections": [
             "ife-images",
             "ife-annotations"
-          ]
-        },
-        {
-          "text": "Open: which focal plane an AV1 stream codes as its key frame, and how its decode order maps to depth.",
-          "sections": [
-            "ife-tile-av1"
           ]
         }
       ]

@@ -136,6 +136,62 @@ def _narrative_anchors(narrative: str | None) -> set[str] | None:
     return set(re.findall(r"^\[\[([A-Za-z0-9_-]+)\]\]", narrative, re.M))
 
 
+# A calendar date, year and month at least. A copyright's "2025-2026" is a range
+# of years, whose second number is no month, so it does not match.
+_DATE = re.compile(r"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?\b")
+# The JSON keys whose strings the published document renders as prose.
+_PROSE_KEYS = frozenset({"description", "reason", "requirement", "errata", "specified_by"})
+
+
+def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
+                header_doc: dict[str, Any], narrative: str | None) -> list[str]:
+    """Where the specification's text carries a date (D38).
+
+    A decision's date, a change between drafts or an open question is
+    development: it lives in development/ARCHITECTURE.md and the plans. The
+    specification states a date only as a revision's ratification date, the
+    `date` of a revision entry, which this does not read. AsciiDoc comments are
+    never rendered, so a date in one is left to the author.
+    """
+    found: list[str] = []
+
+    def note(where: str, text: str) -> None:
+        match = _DATE.search(text)
+        if match:
+            found.append(f"{where} carries a date ({match.group(0)}); a decision's date belongs in "
+                         "development/ARCHITECTURE.md, and the specification states a date only as a "
+                         "revision's ratification date (D38)")
+
+    for entry in header_doc.get("revisions", []):
+        label = entry.get("version")
+        if isinstance(entry.get("summary"), str):
+            note(f"revision {label!r} summary", entry["summary"])
+        for number, change in enumerate(entry.get("changes", []) if isinstance(entry.get("changes"), list)
+                                        else [], 1):
+            if isinstance(change, dict) and isinstance(change.get("text"), str):
+                note(f"revision {label!r} change {number}", change["text"])
+
+    # The JSON prose, walked with an explicit stack: the documents nest blocks,
+    # version groups, fields and members to no fixed depth.
+    for name, document in (("ife_fields.json", fields_doc), ("ife_constants.json", constants_doc)):
+        pending: list[tuple[str, Any]] = [(name, document)]
+        while pending:
+            path, value = pending.pop()
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if isinstance(child, str) and key in _PROSE_KEYS:
+                        note(f"{path}.{key}", child)
+                    elif isinstance(child, (dict, list)):
+                        pending.append((f"{path}.{key}", child))
+            elif isinstance(value, list):
+                pending.extend((f"{path}[{i}]", child) for i, child in enumerate(value))
+
+    for number, line in enumerate((narrative or "").splitlines(), 1):
+        if not line.lstrip().startswith("//"):
+            note(f"ife_spec.adoc line {number}", line)
+    return found
+
+
 # Identifiers that are *macros* on a supported platform. A macro is expanded by
 # the preprocessor before any namespace exists, so `offset::PLANES` becomes
 # `offset::14` and the error names a line the schema never wrote. This cost a
@@ -700,6 +756,10 @@ def validate(
             f"the document is version {current} but the revision history has no entry for "
             f"it (found: {', '.join(sorted(seen_versions))})"
         )
+
+    # The specification carries no development history (D38): no date but a
+    # revision's ratification.
+    problems.extend(_dated_text(fields_doc, constants_doc, document, narrative))
 
     # Both anchor checks below need the narrative's declared anchors.
     anchors = _narrative_anchors(narrative)
