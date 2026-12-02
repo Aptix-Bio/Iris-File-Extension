@@ -8,6 +8,7 @@
 #include "IFE_Parser.hpp"
 #include "IFE_Failure.hpp"      // Failure, boundary
 #include "IFE_Primitives.hpp"   // tile_frame_error
+#include "IFE_CipherStreams.hpp" // the one slicing of a VQ index stream
 #include "IrisMemory.hpp"       // priv: Iris::Memory, for create_parser
 
 #include <algorithm>
@@ -86,6 +87,68 @@ Result Parser_t::tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stre
     });
 }
 
+// RTM Cipher_02
+Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
+                              uint8_t& count) const noexcept
+{
+    return boundary("Parser::cipher_lanes", [&] {
+        const Abstraction::File& file = lifted(*this);
+        entry_at(file, layer, tile);   // NO_SUCH_TILE for a grid position the slide does not have
+        const std::string what = "layer " + std::to_string(layer) + ", tile " + std::to_string(tile);
+
+        // The entry serving this layer, and the stream offsets in its slot. A
+        // tile's place among its entry's tiles counts from FIRST_LAYER's first.
+        const b::FILE_HEADER    header  = versioned_root(m_info.file_ptr, m_info.file_size);
+        const b::CIPHER         cipher  = header.tile_table_offset().cipher_offset();
+        const b::CIPHER_ENTRIES entries = cipher.__offset == k::NULL_OFFSET ? b::CIPHER_ENTRIES{}
+                                                                            : cipher.entries_offset();
+        b::CIPHER_STREAM_OFFSETS streams;
+        uint64_t index = tile;
+        if (entries.__offset != k::NULL_OFFSET) {
+            if (const b::Status s = entries.validate(); !s)
+                throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher entries array does not validate");
+            for (uint32_t i = 0; i < entries.count(); ++i) {
+                const auto     e     = entries.entry(i);
+                const uint16_t first = e.first_layer().value_or(0);
+                if (layer < first || layer > e.last_layer().value_or(0)) continue;
+                streams = e.stream_offsets_offset();
+                for (uint32_t l = first; l < layer; ++l) index += file.tileTable.layers[l].size();
+                break;
+            }
+        }
+        if (streams.__offset == k::NULL_OFFSET) {   // no cipher, no entry, or a model alone: no lanes
+            count = 0;
+            return;
+        }
+        if (const b::Status s = streams.validate(); !s)
+            throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher stream offsets at " +
+                                                      std::to_string(streams.__offset) + " do not validate");
+        if (streams.stream() != k::CipherStreams::CIPHER_STREAM_VQ_INDICES)
+            throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream is not a VQ "
+                                                      "index stream, so it has no lanes to slice");
+        if (index >= streams.count())
+            throw Failure(FileError::BAD_TILE_ENTRY, "IFE Parser: the cipher stream offsets hold " +
+                                                         std::to_string(streams.count()) + " entries, none for " + what);
+        const auto     entry  = streams.entry(static_cast<uint32_t>(index));
+        const uint64_t offset = entry.offset().value_or(k::NULL_TILE);
+        if (offset == k::NULL_TILE) {   // omitted: every cell is codebook entry 0
+            count = 0;
+            return;
+        }
+        const std::span<const BYTE> stream = span_at(m_info, offset, entry.size_field().value_or(0),
+                                                     what + "'s cipher stream");
+        // The room check precedes the slicing, so a refusal writes no output.
+        if (!stream.empty() && stream[0] > lanes.size())
+            throw Failure(FileError::OUTPUT_TOO_SMALL, "IFE Parser: " + what + "'s cipher stream holds " +
+                                                           std::to_string(stream[0]) + " lanes, more than the " +
+                                                           std::to_string(lanes.size()) + " the caller made room for");
+        uint8_t sliced = 0;
+        if (const std::string why = cipher_streams::slice_vq_lanes(stream, lanes, sliced); !why.empty())
+            throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream " + why);
+        count = sliced;
+    });
+}
+
 Result Parser_t::tile_planes(uint32_t layer, uint32_t tile, uint16_t& planes) const noexcept
 {
     return boundary("Parser::tile_planes", [&] {
@@ -159,6 +222,10 @@ Result Parser::abstract_file_structure(Abstraction::File& file) const noexcept {
 Result Parser::abstraction(const Abstraction::File*& file) const noexcept { return get()->abstraction(file); }
 Result Parser::tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stream) const noexcept {
     return get()->tile(layer, tile, stream);
+}
+Result Parser::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
+                            uint8_t& count) const noexcept {
+    return get()->cipher_lanes(layer, tile, lanes, count);
 }
 Result Parser::tile_planes(uint32_t layer, uint32_t tile, uint16_t& planes) const noexcept {
     return get()->tile_planes(layer, tile, planes);

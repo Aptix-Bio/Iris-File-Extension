@@ -149,6 +149,16 @@ flowchart LR
     review job's settings check, the step after its base checkout, names any
     that is missing (`cmake/require_settings.cmake`) without printing a value,
     before an action fails without saying which setting to create.
+18. **The document's toolchain is pinned**, outside the library and its one
+    dependency. `spec/build_document.sh` installs Asciidoctor, Asciidoctor PDF
+    and asciidoctor-pdf-mathjax from `spec/document_tools/Gemfile.lock`, and
+    MathJax from its `package-lock.json`, each with its checksum, into
+    `.deps/document`, so nothing lands in a system or home location. The CI and
+    release `document` jobs supply only Ruby, with the Bundler the lock records,
+    and Node, at pinned versions. A version enters a lock once it is two weeks
+    old: npm's `--before` enforces that for MathJax, and a re-lock of the gems
+    checks each gem's release date, since Bundler has no such option. An
+    equation MathJax cannot typeset fails the PDF (`--failure-level WARN`).
 
 ## CI jobs
 
@@ -159,7 +169,7 @@ flowchart LR
 | `ci.yml` | `bazel build and test` (Linux, Windows) | `bazel test //...` |
 | `ci.yml` | `Iris-Slide builds against this branch` | the consumer's build against this checkout |
 | `ci.yml` | `address and undefined behaviour` | the suite under ASan and UBSan |
-| `ci.yml` | `specification document` | `spec/build_document.sh` and its three gates |
+| `ci.yml` | `specification document` | `spec/build_document.sh` and its three gates, on the pinned toolchain, with every equation typeset |
 | `ci.yml` | `emscripten (the residency branch)` | the WebAssembly build of `IFE_Window` |
 | `ci.yml` | `big-endian (s390x)` | the suite on a big-endian host under emulation |
 | `review.yml` | `1. Aptix Review Agent`, `2. Update PR from Agent` | the rubric's items, the commit trace |

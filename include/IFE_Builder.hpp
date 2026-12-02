@@ -118,6 +118,10 @@ class Builder_t
     std::atomic<::Iris::File::Offset> m_head{::Iris::File::blocks::FILE_HEADER::header_size};
     /// Set by `finalize`/`seal`; every later write throws.
     std::atomic<bool> m_finalized{false};
+    /// Built on the caller's arena from its head (BuilderCreateInfo::memory):
+    /// the bytes before the head, header included, are the caller's, so
+    /// `finalize` and `seal` refuse.
+    bool m_callers_arena = false;
 
     // ---- the tile table (set once by set_tile_table) ---------------------- //
     std::mutex                     m_table_mutex;  ///< serialises set_tile_table
@@ -229,6 +233,7 @@ public:
     // image entries as they were appended. These are WRITE state, not a read
     // of the file — a read of the arena is the Parser's job (see `query`).
     [[nodiscard]] std::vector<blocks::TileOffsetEntry> tile_offsets() const;
+    CipherRunPlacement append_cipher(std::span<const CipherEntryInfo> entries);
     [[nodiscard]] std::vector<blocks::ImageEntry>      image_entries() const;
 
     // ---- the read side: the Builder mints a Parser ------------------------ //

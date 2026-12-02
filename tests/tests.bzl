@@ -275,6 +275,15 @@ def ife_tests(
         deps = [ife],
     )
 
+    # The codec cipher (R-10.20): optionality and the directory's rules.
+    cc_test(
+        name = "ife_cipher_tests",
+        srcs = ["tests/ife_cipher_tests.cpp"],
+        copts = copts,
+        size = "small",
+        deps = [ife],
+    )
+
     # The Builder's application tier: tile table, threaded tile appends,
     # null tiles, images, finalize — read back.
     cc_test(

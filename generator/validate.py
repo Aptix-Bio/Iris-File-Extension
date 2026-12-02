@@ -654,11 +654,32 @@ def validate(
         if not entry.get("summary"):
             problems.append(f"revision {label!r} summarises no changes")
         # The major points, one per bullet, in the order a reader meets them
-        # (D34, SB-1.9, RTM Doc_02): optional, and a list of sentences when
-        # present, since the document and the release notes both render it.
+        # (D34, SB-1.9, RTM Doc_02): optional, and when present each change is
+        # its text and the sections it modifies, the anchors a reader looks
+        # under (amended 2026-12-02, R-10.20), since the document and the
+        # release notes both render it.
         changes = entry.get("changes", [])
-        if not isinstance(changes, list) or not all(isinstance(c, str) and c.strip() for c in changes):
-            problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of non-empty sentences")
+        if not isinstance(changes, list):
+            problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of changes, "
+                            "each its text and the sections it modifies")
+            changes = []
+        anchors_here = _narrative_anchors(narrative)
+        for number, change in enumerate(changes, 1):
+            text = change.get("text") if isinstance(change, dict) else None
+            sections = change.get("sections") if isinstance(change, dict) else None
+            if not isinstance(text, str) or not text.strip():
+                problems.append(f"revision {label!r} change {number} is {change!r}; a change is an object "
+                                "with its text and the sections it modifies")
+                continue
+            if not isinstance(sections, list) or not sections or \
+                    not all(isinstance(s, str) and s for s in sections):
+                problems.append(f"revision {label!r} change {number} names no section it modifies; list "
+                                "the anchors of the sections a reader should read")
+                continue
+            for section in sections:
+                if anchors_here is not None and section not in anchors_here:
+                    problems.append(f"revision {label!r} change {number} names section {section!r}, "
+                                    "which the specification narrative does not anchor")
         if entry.get("status") == "ratified" and not entry.get("date"):
             problems.append(
                 f"revision {label!r} is marked ratified but states no date; a ratified "

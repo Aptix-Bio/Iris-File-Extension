@@ -299,11 +299,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The document's gems and MathJax are pinned with their checksums in
+      # spec/document_tools, which build_document.sh installs; these steps
+      # give it Ruby, the Bundler that Gemfile.lock records, and Node.
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '3.3'
           bundler-cache: false
-      - run: gem install asciidoctor asciidoctor-pdf
+          working-directory: spec/document_tools
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
 
       # A schema change that breaks the document fails here rather than at
       # publication. The narrative is hand-written; every layout and value

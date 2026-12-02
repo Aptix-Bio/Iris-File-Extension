@@ -457,7 +457,10 @@ inline void slots_of(const BYTE* __base, Size __size, std::uint32_t __version, O
                 for (std::uint32_t i = 0; i < readable; ++i) {
                     const Entry entry{__base, __h.entries_begin() + Size{i} * g.stride, __size,
                                       static_cast<std::uint16_t>(g.stride), __version};
-                    if constexpr (requires { entry.size_field(); })
+                    // Keyed on the block's type, since another array can carry
+                    // an OFFSET and a SIZE (CIPHER_ENTRIES, CIPHER_STREAM_OFFSETS)
+                    // that this tile path does not read.
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(__h)>, b::TILE_OFFSETS>)
                         __slots.push_back({.parent = __at, .seat = entry.__offset,
                                          .repr = Recovery::SlotRepr::TileEntry,
                                          .stored = entry.offset(), .nullable = true, .index = i,
