@@ -99,6 +99,7 @@ struct Cipher {
     std::vector<std::vector<std::uint16_t>> more_rows;
     Size tables_extra = 0;   ///< bytes past the rows, which COUNT must not carry
     int  rows_extra   = 0;   ///< added to ROWS past the rows written
+    std::uint16_t stream_format = 1;   ///< the stream offsets' STREAM; 1 is CIPHER_STREAM_VQ_INDICES
 };
 
 /// Writes the cipher's blocks, then its entries, then CIPHER, and returns CIPHER's offset.
@@ -140,7 +141,7 @@ Offset compose(const Builder& builder, const Cipher& c) {
         }
         const std::vector<b::CipherStreamOffsetEntry> tiles(c.stream_entries, tile);
         at.streams = builder->append(b::CipherStreamOffsetsCreateInfo{
-            .STREAM = k::CipherStreams::CIPHER_STREAM_VQ_INDICES, .entries = tiles});
+            .STREAM = static_cast<k::CipherStreams>(c.stream_format), .entries = tiles});
     }
     std::vector<b::CipherEntry> entries = {{.FIRST_LAYER = 0, .LAST_LAYER = 0,
                                             .ONNX_MODEL_OFFSET = at.model, .CODEBOOK_OFFSET = at.codebook,
@@ -342,6 +343,12 @@ void test_a_tile_length_not_a_multiple_of_4_is_refused_under_the_rgb_contract() 
 
 void test_stream_offsets_count_other_than_the_entrys_tiles_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .stream_entries = 2}), "locate 2 cipher streams for the 1 tiles"));
+}
+
+void test_a_stream_format_no_version_defines_is_refused() {
+    // A reader could not slice such streams, so a file of a version this
+    // build implements may not name one (spec: ife-cipher-stream-offsets).
+    IFE_CHECK(refused(slide({.codebook = true, .stream_format = 7}), "name stream format 7"));
 }
 
 void test_stream_size_disagreeing_with_its_lanes_is_refused() {
@@ -601,6 +608,7 @@ int main() {
     test_a_tile_length_not_a_multiple_of_4_validates_without_a_cipher();
     test_a_tile_length_not_a_multiple_of_4_is_refused_under_the_rgb_contract();
     test_stream_offsets_count_other_than_the_entrys_tiles_is_refused();
+    test_a_stream_format_no_version_defines_is_refused();
     test_stream_size_disagreeing_with_its_lanes_is_refused();
     test_stream_with_no_lanes_is_refused();
     test_lane_shorter_than_its_state_is_refused();

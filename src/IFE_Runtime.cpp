@@ -588,7 +588,7 @@ std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::u
 /// Preconditions: validate_deep passed, so CIPHER, its entries array and every
 /// block a slot names validated as the slot's type; walk_tile_entries passed,
 /// so the layer extents sum to the tile offsets array's COUNT.
-std::string cipher_error(const b::TILE_TABLE& table, Size file_size) {
+std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32_t version) {
     const b::CIPHER cipher = table.cipher_offset();
     if (cipher.__offset == k::NULL_OFFSET) return {};
     const b::CIPHER_ENTRIES entries = cipher.entries_offset();
@@ -634,7 +634,17 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size) {
         if (has_book && !has_model) return name + " names a CODEBOOK_OFFSET without an ONNX_MODEL_OFFSET";
         if (has_streams && !has_tables)
             return name + " names a STREAM_OFFSETS_OFFSET without an ENTROPY_TABLES_OFFSET";
-        const bool vq = has_streams && streams.stream() == k::CipherStreams::CIPHER_STREAM_VQ_INDICES;
+        // A stream format a reader cannot slice is refused in a version this
+        // build implements; in a newer file it may be one that version adds,
+        // and is left to its decoder, as an undefined tile encoding is.
+        const k::CipherStreams format = has_streams
+            ? streams.stream().value_or(k::CipherStreams::CIPHER_STREAM_UNDEFINED)
+            : k::CipherStreams::CIPHER_STREAM_UNDEFINED;
+        if (has_streams && version <= b::VERSION_WRITTEN &&
+            (format == k::CipherStreams::CIPHER_STREAM_UNDEFINED || k::member_name(format).empty()))
+            return name + "'s stream offsets name stream format " +
+                   std::to_string(static_cast<unsigned>(format)) + ", which this version does not define";
+        const bool vq = has_streams && format == k::CipherStreams::CIPHER_STREAM_VQ_INDICES;
         if (vq && !has_book) return name + "'s stream offsets locate VQ index streams without a CODEBOOK_OFFSET";
 
         // The contract's cells are 4x4 pixels of three channels, so the tile
@@ -696,7 +706,8 @@ Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept
             ::Iris::File::primitives::compose_version(header.extension_major(), header.extension_minor());
         if (const std::string encoding = tile_encoding_error(header.tile_table_offset(), version); !encoding.empty())
             return failure(FileError::CONFORMANCE, encoding);
-        if (const std::string cipher = cipher_error(header.tile_table_offset(), __info.file_size); !cipher.empty())
+        if (const std::string cipher = cipher_error(header.tile_table_offset(), __info.file_size, version);
+            !cipher.empty())
             return failure(FileError::CONFORMANCE, cipher);
 
         const auto metadata = header.metadata_offset();

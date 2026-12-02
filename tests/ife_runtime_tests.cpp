@@ -590,7 +590,7 @@ void follow(TableWalk& w, Offset at, k::RecoveryCodes owner, const FieldInfo& fi
 /// once, or its offset was never tested.
 void test_reference_fields_name_every_edge() {
     std::set<std::string> used;
-    for (const char* name : {"cipher_iris.test_slide", "v1_0_witness.test_slide",
+    for (const char* name : {"v1_0_witness.test_slide",
                              "v1_1_witness.test_slide"}) {
         const std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, name);
         IFE_CHECK(!f.empty());

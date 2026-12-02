@@ -63,28 +63,33 @@ so there is no separate "moving" fixture to keep in step.
 graph TD
     subgraph W["Witnesses — one per version, frozen at ratification"]
         W10["v1_0_witness<br/>every 1.0 block but CIPHER"]
-        W11["v1_1_witness<br/>every 1.1 block but CIPHER<br/>+ the tile frame"]
+        W11["v1_1_witness<br/>every 1.1 block, the codec cipher included<br/>+ the tile frame"]
     end
-    V["cipher_iris — variant<br/>adds CIPHER, which needs<br/>TILE_ENCODING_IRIS"]
     F["v1_tile_offsets_full_width.bin — fragment<br/>u40/u24 with every byte significant"]
     W10 -- "1.1 appends, never moves a field" --> W11
-    W11 -. "same layout, plus the one block<br/>a conformant witness cannot carry" .-> V
 ```
 
 | Fixture | Role | Covers |
 |---|---|---|
 | `v1_0_witness.test_slide` | witness, frozen | every block 1.0 defines but `CIPHER` |
-| `v1_1_witness.test_slide` | witness, draft | every block 1.1 defines but `CIPHER`, plus the tile frame |
-| `cipher_iris.test_slide` | variant | the 1.1 witness plus `CIPHER` |
+| `v1_1_witness.test_slide` | witness, draft | every block 1.1 defines, the codec cipher included, plus the tile frame |
 | `v1_tile_offsets_full_width.bin` | fragment | a bare `TILE_OFFSETS` array whose `u40`/`u24` fields have every byte significant |
 
-**Why `CIPHER` is off on its own.** `CIPHER_OFFSET` shall be `NULL_OFFSET`
-unless `ENCODING` is `TILE_ENCODING_IRIS`, and that encoding is reserved and
-unused — so any file carrying the block claims an encoding no encoder
-produces. Confining that claim to one small variant keeps the witnesses
-conformant *and* representative. The block itself invents nothing: the schema
-says encoders write nothing beyond its universal header and readers ignore its
-contents.
+**The codec cipher is in the 1.1 witness.** IFE 1.0 allowed `CIPHER` only
+under `TILE_ENCODING_IRIS`, so the 1.0 witness carries none and a variant,
+`cipher_iris`, once carried a bare one. 1.1 lets any encoding carry a cipher
+(D37), so the 1.1 witness carries a full one under `TILE_ENCODING_JPEG` and the
+variant is retired (its bytes stay at their `spec-validation/v3/` URL). The
+cipher is one entry over the one layer with every slot filled: a stub ONNX
+model, a codebook of K 4 and D 48, entropy tables of two rows of different
+lengths, and stream offsets locating a two-lane and a one-lane VQ index stream
+after the cipher run, the other two tiles `NULL_TILE`; `FILE_SUMMARY`'s
+`CIPHER_RUN` pair spans the run. The lanes are real rANS runs, encoded by a
+coder written from the specification and decoded to the same indices by
+Iris-Slide's coder and by a second decoder written from the specification:
+IFE checks only their framing, and a reader that decodes them can check its
+coder against known bytes. Its values live in `tests/ife_v11_fixture.hpp`,
+which both the writer and the witness test read.
 
 **Not split by tile encoding.** Measured across the whole field schema, the
 only thing that varies with encoding is the `ENCODING` byte; nothing else keys
@@ -103,8 +108,8 @@ Per fixture: `url`, `size`, `sha256`, the IFE `version` it was written under,
 `kind`, `role`, and the `blocks` it covers.
 
 `role` is `"witness"` (the frozen per-version record), `"variant"` (a fixture
-that exists to carry something a witness cannot, currently only `CIPHER`), or
-`"fragment"`.
+that exists to carry something a witness cannot; none at present, since the
+1.1 witness took in the cipher), or `"fragment"`.
 
 `kind` is `"slide"` (a whole file, walkable from its file header) or
 `"fragment"` (a bare block, e.g. `v1_tile_offsets_full_width.bin`). It
@@ -130,8 +135,8 @@ version.
 
 ## Coverage
 
-The corpus reaches **19 of the 19 block types**, plus the optional tile frame
-(`TILE_FRAME`, a prefix rather than one of the 19). That number is produced by
+The corpus reaches **24 of the 24 block types**, plus the optional tile frame
+(`TILE_FRAME`, a prefix rather than one of the 24). That number is produced by
 `ife_corpus_tests` from what it actually walked — never from what the manifest
 claims, so a fixture that fails to load subtracts from it instead of being
 credited with everything it declared.
@@ -143,10 +148,11 @@ found it, and that engine is being rebuilt, so the manifest still declares
 TILE_FRAME and the gate skips it rather than fail on it. See `CLAUDE.md` for
 why the frame grows backward.
 
-**Optional values, not just optional blocks.** All eight nullable offsets are
-reached (five on `METADATA`, both `ANNOTATIONS` group offsets, and
-`CIPHER_OFFSET` in the variant), and the 1.1 witness now sets every 1.1
-optional *value* to something a default cannot fake:
+**Optional values, not just optional blocks.** All fifteen nullable offsets are
+reached: `FILE_HEADER.SUMMARY_OFFSET`, `TILE_TABLE.CIPHER_OFFSET`, five on
+`METADATA`, both `ANNOTATIONS` group offsets, `FILE_SUMMARY`'s ICC profile and
+cipher run, and a cipher entry's four slots. The 1.1 witness also sets every
+1.1 optional *value* to something a default cannot fake:
 
 | Value | Setting | Why not the default |
 |---|---|---|
@@ -164,9 +170,10 @@ synthetic 200.0 fixture.
 Still uncovered: tile encodings other than JPEG, and `clinical_encodings`
 values beyond `CLINICAL_HL7_V2`.
 
-The two 1.1 fixtures are 930 and 940 bytes, hosted under
-`spec-validation/v3/` since 2026-11-29. Their history, superseded at each
-step: appending `TILE_TABLE.MIP_LEVELS` to the draft 1.1 group lengthened
+The 1.1 witness is 1846 bytes, hosted under `spec-validation/v4/` since
+2026-12-02, when it took in the codec cipher and `cipher_iris` was retired.
+Before that the two 1.1 fixtures were 930 and 940 bytes under
+`spec-validation/v3/` (2026-11-29). Their history, superseded at each step: appending `TILE_TABLE.MIP_LEVELS` to the draft 1.1 group lengthened
 TILE_TABLE from 46 to 48 bytes, so both were regenerated with
 `ife_corpus_writer_11` (834 and 844 bytes). Appending
 `FILE_HEADER.SUMMARY_OFFSET` lengthened the header from 38 to 46 bytes, and

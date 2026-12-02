@@ -82,7 +82,71 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
     const auto length = tt.tile_length();
     IFE_CHECK(length.has_value());
     IFE_CHECK(length && *length == e.tile_length);
-    IFE_CHECK(!static_cast<bool>(tt.cipher_offset()));   // witness carries none
+
+    // ---- the codec cipher -------------------------------------------------- //
+    // One cipher_entry over the one layer with every slot filled, read back against
+    // the values the writer was given.
+    const auto& c = e.cipher;
+    const auto ci = tt.cipher_offset();
+    IFE_CHECK(static_cast<bool>(ci));
+    const auto cipher_entries = ci.entries_offset();
+    IFE_CHECK(cipher_entries.count() == 1);
+    const auto cipher_entry = cipher_entries.entry(0);
+    IFE_CHECK(cipher_entry.first_layer() == 0 && cipher_entry.last_layer() == 0);
+
+    const auto model = cipher_entry.onnx_model_offset();
+    IFE_CHECK(static_cast<std::uint16_t>(model.contract().value_or(k::ModelContracts{})) == c.contract);
+    IFE_CHECK(model.bytes().size == c.model.size() &&
+              std::memcmp(model.bytes().data, c.model.data(), c.model.size()) == 0);
+
+    const auto book = cipher_entry.codebook_offset();
+    IFE_CHECK(book.k() == c.k && book.d() == c.d && book.scale() == c.scale);
+    IFE_CHECK(static_cast<std::uint8_t>(book.role().value_or(k::CodebookRoles{})) == c.role);
+    IFE_CHECK(static_cast<std::uint8_t>(book.dtype().value_or(k::CodebookDtypes{})) == c.dtype);
+    IFE_CHECK(book.bytes().size == std::size_t{c.k} * c.d);
+    for (std::uint32_t entry_i = 0; entry_i < c.k && book.bytes().size == std::size_t{c.k} * c.d; ++entry_i)
+        for (std::uint32_t v = 0; v < c.d; ++v)
+            IFE_CHECK(static_cast<std::int8_t>(book.bytes().data[std::size_t{entry_i} * c.d + v]) ==
+                      v11_fixture::codebook_value(entry_i, v));
+
+    // The tables: each row's symbol count, then the rows' frequencies.
+    const auto tables = cipher_entry.entropy_tables_offset();
+    IFE_CHECK(tables.precision() == c.precision && tables.rows() == c.rows.size());
+    std::size_t table_at = 4 * c.rows.size();
+    for (std::size_t r = 0; r < c.rows.size(); ++r) {
+        IFE_CHECK(::Iris::File::load<std::uint32_t>(tables.bytes().data + 4 * r) == c.rows[r].size());
+        for (const std::uint16_t f : c.rows[r]) {
+            IFE_CHECK(::Iris::File::load<std::uint16_t>(tables.bytes().data + table_at) == f);
+            table_at += 2;
+        }
+    }
+    IFE_CHECK(tables.bytes().size == table_at);
+
+    // Each tile's stream: NULL_TILE where omitted, else LANES, LENGTHS and the runs.
+    const auto streams = cipher_entry.stream_offsets_offset();
+    IFE_CHECK(static_cast<std::uint16_t>(streams.stream().value_or(k::CipherStreams{})) == c.stream_format);
+    IFE_CHECK(streams.count() == e.tile_count && c.lanes.size() == e.tile_count);
+    for (std::uint32_t tile = 0; tile < streams.count() && tile < c.lanes.size(); ++tile) {
+        const auto slot = streams.entry(tile);
+        if (c.lanes[tile].empty()) {
+            IFE_CHECK(slot.offset() == v11_fixture::NULL_TILE);
+            continue;
+        }
+        const BYTE* s = p + slot.offset().value_or(0);
+        IFE_CHECK(s[0] == c.lanes[tile].size());
+        std::size_t run_at = 1 + 4 * c.lanes[tile].size();
+        for (std::size_t l = 0; l < c.lanes[tile].size(); ++l) {
+            const auto& run = c.lanes[tile][l];
+            IFE_CHECK(::Iris::File::load<std::uint32_t>(s + 1 + 4 * l) == run.size());
+            IFE_CHECK(std::memcmp(s + run_at, run.data(), run.size()) == 0);
+            run_at += run.size();
+        }
+        IFE_CHECK(slot.size_field() == run_at);
+    }
+
+    // The summary's pair spans the run, CIPHER through the stream offsets.
+    IFE_CHECK(summary.cipher_run_offset().__offset == ci.__offset);
+    IFE_CHECK(summary.cipher_run_size() == streams.__offset + streams.extent() - ci.__offset);
 
     // ---- layer extents ---------------------------------------------------- //
     const auto le = tt.layer_extents_offset();

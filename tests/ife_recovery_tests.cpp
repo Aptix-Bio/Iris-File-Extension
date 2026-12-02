@@ -105,7 +105,7 @@ void check_clean_census(const std::vector<BYTE>& f, const std::string& fixture) 
 }
 
 void test_census_clean_file_is_one_attached_island() {
-    for (const char* name : {"cipher_iris.test_slide", "v1_0_witness.test_slide", "v1_1_witness.test_slide"})
+    for (const char* name : {"v1_0_witness.test_slide", "v1_1_witness.test_slide"})
         check_clean_census(ife_load_fixture(g_corpus_dir, name), name);
     check_clean_census(ife_builder_fixture(true), "Builder, frames");
     check_clean_census(ife_builder_fixture(false), "Builder, no frames");
@@ -385,7 +385,7 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
 }
 
 void test_census_single_flips() {
-    for (const char* name : {"cipher_iris.test_slide", "v1_0_witness.test_slide", "v1_1_witness.test_slide"})
+    for (const char* name : {"v1_0_witness.test_slide", "v1_1_witness.test_slide"})
         census_single_flip_sweep(ife_load_fixture(g_corpus_dir, name), name);
     census_single_flip_sweep(ife_builder_fixture(true), "Builder, frames");
     census_single_flip_sweep(ife_builder_fixture(false), "Builder, no frames");
