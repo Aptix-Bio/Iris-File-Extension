@@ -205,7 +205,13 @@ carry identity.
 |---|---|---|---|---|---|---|---|
 | `FILE_HEADER` | FILE_HEADER, byte 0 | 1.0 | — (the root) | IFE | `finalize` | `Parser`, `is_iris_slide_file`, `validate_file_structure` | none |
 | `TILE_TABLE` | BLOCK | 1.0 | `FILE_HEADER.TILE_TABLE_OFFSET` | IFE | `set_tile_table`, then `append`/`fill` | `Parser` | none |
-| `CIPHER` | BLOCK, `reserved` | 1.0 | `TILE_TABLE.CIPHER_OFFSET` (NULL_OFFSET unless the encoding is `TILE_ENCODING_IRIS`) | reserved; meaning deferred | nothing writes it | the generated handle and validator | none |
+| `CIPHER` | BLOCK | 1.0; `ENTRIES_OFFSET` 1.1 | `TILE_TABLE.CIPHER_OFFSET`, under any tile encoding (D37) | IFE (D36) | `Builder::append_cipher` | `validate_file_structure`, `Parser::cipher_lanes` | none |
+| `CIPHER_ENTRIES` | ARRAY | 1.1 | `CIPHER.ENTRIES_OFFSET` | IFE (D36) | `append_cipher` | `validate_file_structure`, `Parser::cipher_lanes` | none |
+| `CIPHER_ONNX_MODEL` | BYTE_ARRAY, `external` | 1.1 | a cipher entry's `ONNX_MODEL_OFFSET` | ONNX; IFE governs `CONTRACT` | `append_cipher` | the generated handle and validator; the application runs it | none |
+| `CIPHER_CODEBOOK` | BYTE_ARRAY | 1.1 | a cipher entry's `CODEBOOK_OFFSET` | IFE | `append_cipher` | the generated handle and validator; the application applies it | none |
+| `CIPHER_ENTROPY_TABLES` | BYTE_ARRAY | 1.1 | a cipher entry's `ENTROPY_TABLES_OFFSET` | IFE; what a row codes is the stream format's | `append_cipher` | the generated handle and validator; the stream's decoder | none |
+| `CIPHER_STREAM_OFFSETS` | ARRAY | 1.1 | a cipher entry's `STREAM_OFFSETS_OFFSET` | IFE | `append_cipher` | `Parser::cipher_lanes` | none |
+| cipher streams | headerless byte runs | 1.1 | a `CIPHER_STREAM_OFFSETS` entry (OFFSET, SIZE) | the stream format (`cipher_streams`); IFE governs the lane framing | `append_cipher` | `Parser::cipher_lanes` | none |
 | `LAYER_EXTENTS` | ARRAY | 1.0 | `TILE_TABLE.LAYER_EXTENTS_OFFSET` | IFE | `append`/`fill` from the tile table | `Parser` | none |
 | `TILE_OFFSETS` | ARRAY | 1.0 | `TILE_TABLE.TILE_OFFSETS_OFFSET` | IFE | composed by the caller from `tile_offsets()` | `Parser::tile()` | none |
 | `TILE_PIXEL_DATA` | TILE_FRAME (backward), optional | 1.0; frame trailer 1.1 | a `TILE_OFFSETS` entry (OFFSET, SIZE) | the tile encoding; IFE governs only the frame | `append_tile`, `append_null_tile` | `Parser::tile()`, `tile_planes()` | none *(inference: a tile holds compressed tissue pixels, and a label is an associated image)* |
@@ -228,6 +234,12 @@ flowchart LR
     FH["FILE_HEADER"] --> TT["TILE_TABLE"]
     FH --> MD["METADATA"]
     TT --> CI["CIPHER"]
+    CI -->|"1.1"| CE["CIPHER_ENTRIES"]
+    CE -->|"entry slots"| OM["CIPHER_ONNX_MODEL"]
+    CE -->|"entry slots"| CB["CIPHER_CODEBOOK"]
+    CE -->|"entry slots"| ET["CIPHER_ENTROPY_TABLES"]
+    CE -->|"entry slots"| SO["CIPHER_STREAM_OFFSETS"]
+    SO -->|"entry OFFSET, SIZE"| CS["cipher streams<br/>headerless"]
     TT --> LE["LAYER_EXTENTS"]
     TT --> TO["TILE_OFFSETS"]
     TO -->|"entry OFFSET, SIZE"| TP["TILE_PIXEL_DATA<br/>frame optional"]
@@ -242,18 +254,20 @@ flowchart LR
     AN --> GB["ANNOTATION_GROUP_BYTES"]
     AN -->|"entry BYTES_OFFSET"| ABY["ANNOTATION_BYTES"]
     MD --> CM["CLINICAL_METADATA<br/>1.1, identity"]
-    FH -.->|"1.1, optional"| FS["FILE_SUMMARY<br/>repeats five ranges"]
+    FH -.->|"1.1, optional"| FS["FILE_SUMMARY<br/>repeats six ranges"]
     FS -.-> TT
     FS -.-> LE
     FS -.-> TO
     FS -.-> MD
     FS -.-> IC
+    FS -.-> CI
 ```
 
-The 22 `points_to` edges (20 in block headers, 2 in array entries; six of
-them `FILE_SUMMARY`'s, dashed above, D32) are what `reference_fields_view` and
-the census walk; the tile entry's u40 OFFSET and
-nested attribute values are read by hand (RB-2).
+The 28 `points_to` edges (22 in block headers; 6 in array entries, four of
+them a cipher entry's slots; seven dashed above, `FILE_HEADER.SUMMARY_OFFSET`
+and `FILE_SUMMARY`'s six, D32) are what `reference_fields_view` and the census
+walk; the u40 OFFSET of a tile entry and of a cipher stream offset entry, and
+nested attribute values, are read by hand (RB-2).
 
 ---
 

@@ -252,11 +252,228 @@
             2,
             8
           ]
+        ],
+        "1.1": [
+          [
+            "ENTRIES_OFFSET",
+            "offset",
+            8,
+            10
+          ]
         ]
       },
       "from_sof": null,
       "primitive": "BLOCK",
       "recovery_tag": 21763
+    },
+    "CIPHER_CODEBOOK": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            10
+          ]
+        ],
+        "1.1": [
+          [
+            "K",
+            "u32",
+            4,
+            14
+          ],
+          [
+            "D",
+            "u16",
+            2,
+            18
+          ],
+          [
+            "ROLE",
+            "codebook_roles",
+            1,
+            20
+          ],
+          [
+            "DTYPE",
+            "codebook_dtypes",
+            1,
+            21
+          ],
+          [
+            "SCALE",
+            "f32",
+            4,
+            22
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": 21781
+    },
+    "CIPHER_ENTRIES": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ],
+          [
+            "STRIDE",
+            "u16",
+            2,
+            10
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            12
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "ARRAY",
+      "recovery_tag": 21779
+    },
+    "CIPHER_ENTROPY_TABLES": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            10
+          ]
+        ],
+        "1.1": [
+          [
+            "PRECISION",
+            "u8",
+            1,
+            14
+          ],
+          [
+            "ROWS",
+            "u16",
+            2,
+            15
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": 21782
+    },
+    "CIPHER_ONNX_MODEL": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            10
+          ]
+        ],
+        "1.1": [
+          [
+            "CONTRACT",
+            "model_contracts",
+            2,
+            14
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": 21780
+    },
+    "CIPHER_STREAM_OFFSETS": {
+      "fields": {
+        "1.0": [
+          [
+            "VALIDATION",
+            "offset",
+            8,
+            0
+          ],
+          [
+            "RECOVERY",
+            "recovery_codes",
+            2,
+            8
+          ],
+          [
+            "STRIDE",
+            "u16",
+            2,
+            10
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            12
+          ]
+        ],
+        "1.1": [
+          [
+            "STREAM",
+            "cipher_streams",
+            2,
+            16
+          ]
+        ]
+      },
+      "from_sof": null,
+      "primitive": "ARRAY",
+      "recovery_tag": 21783
     },
     "CLINICAL_METADATA": {
       "fields": {
@@ -434,6 +651,18 @@
             "u64",
             8,
             82
+          ],
+          [
+            "CIPHER_RUN_OFFSET",
+            "offset",
+            8,
+            90
+          ],
+          [
+            "CIPHER_RUN_SIZE",
+            "u64",
+            8,
+            98
           ]
         ]
       },
@@ -919,6 +1148,72 @@
         ]
       }
     },
+    "CIPHER_ENTRIES": {
+      "entry_size": {
+        "1.1": 36
+      },
+      "fields": {
+        "1.1": [
+          [
+            "FIRST_LAYER",
+            "u16",
+            2,
+            0
+          ],
+          [
+            "LAST_LAYER",
+            "u16",
+            2,
+            2
+          ],
+          [
+            "ONNX_MODEL_OFFSET",
+            "offset",
+            8,
+            4
+          ],
+          [
+            "CODEBOOK_OFFSET",
+            "offset",
+            8,
+            12
+          ],
+          [
+            "ENTROPY_TABLES_OFFSET",
+            "offset",
+            8,
+            20
+          ],
+          [
+            "STREAM_OFFSETS_OFFSET",
+            "offset",
+            8,
+            28
+          ]
+        ]
+      }
+    },
+    "CIPHER_STREAM_OFFSETS": {
+      "entry_size": {
+        "1.1": 8
+      },
+      "fields": {
+        "1.1": [
+          [
+            "OFFSET",
+            "u40",
+            5,
+            0
+          ],
+          [
+            "SIZE",
+            "u24",
+            3,
+            5
+          ]
+        ]
+      }
+    },
     "IMAGES": {
       "entry_size": {
         "1.0": 20
@@ -1040,12 +1335,34 @@
       },
       "underlying_type": "u8"
     },
+    "cipher_streams": {
+      "members": {
+        "CIPHER_STREAM_UNDEFINED": 0,
+        "CIPHER_STREAM_VQ_INDICES": 1
+      },
+      "underlying_type": "u16"
+    },
     "clinical_encodings": {
       "members": {
         "CLINICAL_FASTFHIR": 3,
         "CLINICAL_FHIR_JSON": 2,
         "CLINICAL_HL7_V2": 1,
         "CLINICAL_UNDEFINED": 0
+      },
+      "underlying_type": "u8"
+    },
+    "codebook_dtypes": {
+      "members": {
+        "CODEBOOK_DTYPE_UNDEFINED": 0,
+        "CODEBOOK_FP16": 2,
+        "CODEBOOK_INT8": 1
+      },
+      "underlying_type": "u8"
+    },
+    "codebook_roles": {
+      "members": {
+        "CODEBOOK_ROLE_ADDED_AFTER_MODEL": 1,
+        "CODEBOOK_ROLE_UNDEFINED": 0
       },
       "underlying_type": "u8"
     },
@@ -1067,6 +1384,13 @@
       },
       "underlying_type": "u8"
     },
+    "model_contracts": {
+      "members": {
+        "MODEL_CONTRACT_RGB_CORRECTIONS": 1,
+        "MODEL_CONTRACT_UNDEFINED": 0
+      },
+      "underlying_type": "u16"
+    },
     "pixel_formats": {
       "members": {
         "FORMAT_B8G8R8": 1,
@@ -1087,6 +1411,11 @@
         "RECOVER_ATTRIBUTE_BYTES": 21769,
         "RECOVER_ATTRIBUTE_SIZES": 21768,
         "RECOVER_CIPHER": 21763,
+        "RECOVER_CIPHER_CODEBOOK": 21781,
+        "RECOVER_CIPHER_ENTRIES": 21779,
+        "RECOVER_CIPHER_ENTROPY_TABLES": 21782,
+        "RECOVER_CIPHER_ONNX_MODEL": 21780,
+        "RECOVER_CIPHER_STREAM_OFFSETS": 21783,
         "RECOVER_CLINICAL_METADATA": 21777,
         "RECOVER_FILE_HEADER": 21761,
         "RECOVER_FILE_SUMMARY": 21778,
