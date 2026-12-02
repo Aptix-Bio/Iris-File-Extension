@@ -51,7 +51,10 @@ name: CI
 on:
   push:
     branches: [main, 'spec/**']
+  # A draft pull request spends no runner time: every job below skips a draft,
+  # and marking the pull request ready for review starts its first run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # CI-4.2 (RTM Pipeline_04): every grant is made per job, so a compromised step's token is limited
 # to reading the repository.
@@ -59,6 +62,7 @@ permissions: {}
 
 jobs:
   spec:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: spec documents and drift
@@ -105,6 +109,7 @@ jobs:
         run: python3 tools/portability_lint.py
 
   tests:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: build and test (${{ matrix.compiler }})
@@ -165,6 +170,7 @@ jobs:
       - run: ctest --test-dir build -C Release --output-on-failure
 
   bazel:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: bazel build and test (${{ matrix.os }})
@@ -217,6 +223,7 @@ jobs:
         run: bazel test //... --test_output=errors --verbose_failures --action_env=PATH
 
   downstream:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: Iris-Slide builds against this branch
@@ -263,6 +270,7 @@ jobs:
         run: cmake -DCHANGE="$GITHUB_WORKSPACE" -DBASE="$GITHUB_WORKSPACE/downstream-base" -P "$GITHUB_WORKSPACE/cmake/downstream_iris_slide.cmake"
 
   sanitizers:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: address and undefined behaviour
@@ -290,6 +298,7 @@ jobs:
       - run: ctest --test-dir build-asan --output-on-failure
 
   document:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: specification document
@@ -325,6 +334,7 @@ jobs:
           path: build/doc/
 
   wasm:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: emscripten (the residency branch)
@@ -349,6 +359,7 @@ jobs:
             -o /tmp/ife_window_wasm.o
 
   big-endian:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: big-endian (s390x)
