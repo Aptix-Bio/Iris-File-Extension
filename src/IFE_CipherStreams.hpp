@@ -29,6 +29,11 @@ inline constexpr std::uint32_t MAX_LANES = 255;
 /// Each lane's LENGTHS entry is a u32.
 inline constexpr std::uint32_t LENGTH_BYTES = 4;
 
+/// The entropy tables' payload: a u32 symbol count for each row, then every
+/// row's u16 frequencies (spec, Cipher Entropy Tables).
+inline constexpr std::uint32_t TABLE_SYMBOL_COUNT_BYTES = 4;
+inline constexpr std::uint32_t TABLE_FREQUENCY_BYTES    = 2;
+
 /// MODEL_CONTRACT_RGB_CORRECTIONS works on cells of 4x4 pixels, each of red,
 /// green and blue: a cell's edge, and its values, which a codebook entry under
 /// CODEBOOK_ROLE_ADDED_AFTER_MODEL corrects one for one (spec, Model contract
