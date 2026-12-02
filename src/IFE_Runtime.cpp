@@ -14,11 +14,13 @@
  */
 
 #include "IrisFileExtension.hpp"
+#include "IFE_CipherStreams.hpp"
 #include "IFE_Failure.hpp"
 #include "IFE_Primitives.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -476,6 +478,171 @@ std::string tile_encoding_error(const b::TILE_TABLE& table, std::uint32_t file_v
            " is undefined, an invalid tile encoding";
 }
 
+// RTM Cipher_01
+/// Why a codebook cannot be read as K entries of D values, or an empty string.
+/// Preconditions: the block validated, so its COUNT lies inside the file.
+std::string codebook_error(const b::CIPHER_CODEBOOK& book, const std::string& name) {
+    const std::uint64_t K     = book.k().value_or(0);
+    const std::uint64_t D     = book.d().value_or(0);
+    const auto          dtype = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED);
+    const std::uint64_t width = dtype == k::CodebookDtypes::CODEBOOK_INT8   ? 1
+                              : dtype == k::CodebookDtypes::CODEBOOK_FP16   ? 2 : 0;
+    if (K < 2 || D < 1 || width == 0)
+        return name + "'s codebook has K " + std::to_string(K) + ", D " + std::to_string(D) + " and DTYPE " +
+               std::to_string(static_cast<unsigned>(dtype));
+    if (book.count() != K * D * width)
+        return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
+               std::to_string(K * D * width);
+    return {};
+}
+
+/// Why entropy tables cannot code indices into a codebook of @p K entries, or
+/// an empty string: whole rows, every frequency codable, each row summing to
+/// 2^PRECISION.
+/// Preconditions: the block validated, so its COUNT lies inside the file.
+std::string entropy_tables_error(const b::CIPHER_ENTROPY_TABLES& tables, std::uint64_t K, const std::string& name) {
+    const std::uint64_t precision = tables.precision().value_or(0);
+    const std::uint64_t rows      = tables.rows().value_or(0);
+    const std::uint64_t symbols   = tables.symbols().value_or(0);
+    if (precision < 1 || precision > 16 || rows < 1 || symbols < 2)
+        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + ", ROWS " +
+               std::to_string(rows) + " and SYMBOLS " + std::to_string(symbols);
+    if (tables.count() != rows * symbols * 2)
+        return name + "'s entropy tables hold " + std::to_string(tables.count()) + " bytes where " +
+               std::to_string(rows) + " rows of " + std::to_string(symbols) + " need " +
+               std::to_string(rows * symbols * 2);
+    const ::Iris::File::ByteSpan run = tables.bytes();
+    for (std::uint64_t r = 0; r < rows; ++r) {
+        std::uint64_t sum = 0;
+        for (std::uint64_t s = 0; s < symbols; ++s) {
+            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(run.data + 2 * (r * symbols + s));
+            if (f == 0)
+                return name + "'s entropy tables give symbol " + std::to_string(s) + " of row " +
+                       std::to_string(r) + " a frequency of 0";
+            sum += f;
+        }
+        if (sum != (std::uint64_t{1} << precision))
+            return name + "'s entropy tables' row " + std::to_string(r) + " sums to " + std::to_string(sum) +
+                   " where PRECISION " + std::to_string(precision) + " needs " +
+                   std::to_string(std::uint64_t{1} << precision);
+    }
+    // The symbols are the codebook's indices, so the alphabets agree.
+    if (symbols != K)
+        return name + "'s entropy tables have SYMBOLS " + std::to_string(symbols) + " where its codebook has K " +
+               std::to_string(K);
+    return {};
+}
+
+/// Why stream offsets cannot locate the cipher streams of @p tiles tiles, or
+/// an empty string: one entry for each, every stream inside the file, and
+/// every VQ index stream sliced as its lanes say, by the one slicing the
+/// Parser and the Builder use.
+/// Preconditions: the block validated, so its entries lie inside the file.
+std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::uint64_t tiles, Size file_size,
+                                 const std::string& name) {
+    if (streams.count() != tiles)
+        return name + "'s stream offsets locate " + std::to_string(streams.count()) + " cipher streams for the " +
+               std::to_string(tiles) + " tiles of its layers";
+    const bool vq = streams.stream() == k::CipherStreams::CIPHER_STREAM_VQ_INDICES;
+    for (std::uint32_t t = 0; t < streams.count(); ++t) {
+        const auto          entry = streams.entry(t);
+        const std::uint64_t at    = entry.offset().value_or(k::NULL_TILE);
+        const std::uint32_t bytes = entry.size_field().value_or(0);
+        if (at == k::NULL_TILE) continue;   // omitted: every cell is codebook entry 0
+        // Never `at + bytes > file_size`: subtract instead.
+        if (at > file_size || file_size - at < bytes)
+            return name + "'s stream offsets place tile " + std::to_string(t) + "'s cipher stream at " +
+                   std::to_string(at) + " (SIZE " + std::to_string(bytes) + ") outside the file";
+        if (!vq) continue;
+        std::uint8_t lanes = 0;
+        const std::string why = cipher_streams::slice_vq_lanes({streams.__base + at, bytes}, {}, lanes);
+        if (!why.empty())
+            return name + "'s stream offsets: tile " + std::to_string(t) + "'s cipher stream " + why;
+    }
+    return {};
+}
+
+/// Why the codec cipher's directory cannot be read, or an empty string (spec,
+/// Codec Cipher and the sections after it). Each entry serves a range of
+/// layers no other entry serves, and fills its slots in order: a codebook
+/// only behind a model, tables only behind a codebook, stream offsets only
+/// behind tables. Each block is checked against the slot before it in the
+/// same entry, which is what it is read through.
+///
+/// Preconditions: validate_deep passed, so CIPHER, its entries array and every
+/// block a slot names validated as the slot's type; walk_tile_entries passed,
+/// so the layer extents sum to the tile offsets array's COUNT.
+std::string cipher_error(const b::TILE_TABLE& table, Size file_size) {
+    const b::CIPHER cipher = table.cipher_offset();
+    if (cipher.__offset == k::NULL_OFFSET) return {};
+    const b::CIPHER_ENTRIES entries = cipher.entries_offset();
+    if (entries.__offset == k::NULL_OFFSET) return {};   // a 1.0 cipher: reserved, no entries
+
+    // base[l] is the global index of layer l's first tile (spec, Global Tile
+    // Indexing), so layers first to last hold base[last + 1] - base[first].
+    const auto extents = table.layer_extents_offset();
+    const std::uint32_t layers = extents.count();
+    std::vector<std::uint64_t> base(std::size_t{layers} + 1, 0);
+    for (std::uint32_t l = 0; l < layers; ++l)
+        base[l + 1] = base[l] + std::uint64_t{extents.entry(l).x_tiles()} * extents.entry(l).y_tiles();
+
+    // Each layer's serving entry, so a second claim names the first. Marking
+    // stops at the first overlap, so the work is bounded by the layer count.
+    constexpr std::uint32_t UNSERVED = std::numeric_limits<std::uint32_t>::max();
+    std::vector<std::uint32_t> served_by(layers, UNSERVED);
+
+    for (std::uint32_t i = 0; i < entries.count(); ++i) {
+        const auto e = entries.entry(i);
+        const std::string name = "CIPHER_ENTRIES entry " + std::to_string(i);
+        const std::uint16_t first = e.first_layer().value_or(0);
+        const std::uint16_t last  = e.last_layer().value_or(0);
+        if (first > last || last >= layers)
+            return name + " serves layers " + std::to_string(first) + " to " + std::to_string(last) +
+                   " of a pyramid of " + std::to_string(layers);
+        for (std::uint32_t l = first; l <= last; ++l) {
+            if (served_by[l] != UNSERVED)
+                return name + " serves layer " + std::to_string(l) + ", which entry " +
+                       std::to_string(served_by[l]) + " also serves";
+            served_by[l] = i;
+        }
+
+        const b::CIPHER_ONNX_MODEL     model   = e.onnx_model_offset();
+        const b::CIPHER_CODEBOOK       book    = e.codebook_offset();
+        const b::CIPHER_ENTROPY_TABLES tables  = e.entropy_tables_offset();
+        const b::CIPHER_STREAM_OFFSETS streams = e.stream_offsets_offset();
+        const bool has_model   = model.__offset   != k::NULL_OFFSET;
+        const bool has_book    = book.__offset    != k::NULL_OFFSET;
+        const bool has_tables  = tables.__offset  != k::NULL_OFFSET;
+        const bool has_streams = streams.__offset != k::NULL_OFFSET;
+        if (!has_model && !has_book && !has_tables && !has_streams) return name + " names no block";
+        if (has_book && !has_model) return name + " names a CODEBOOK_OFFSET without an ONNX_MODEL_OFFSET";
+        if (has_tables && !has_book) return name + " names an ENTROPY_TABLES_OFFSET without a CODEBOOK_OFFSET";
+        if (has_streams && !has_tables)
+            return name + " names a STREAM_OFFSETS_OFFSET without an ENTROPY_TABLES_OFFSET";
+
+        // The contract's cells are 4x4 pixels of three channels, so the tile
+        // must divide into cells and an added codebook entry must hold one.
+        const bool rgb = has_model &&
+                         model.contract() == k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS;
+        if (rgb && tile_length(table) % cipher_streams::RGB_CORRECTIONS_CELL_EDGE != 0)
+            return name + "'s model contract divides tiles into cells of 4x4 pixels, and the tile length " +
+                   std::to_string(tile_length(table)) + " is not a multiple of 4";
+        if (rgb && has_book && book.role() == k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL &&
+            book.d().value_or(0) != cipher_streams::RGB_CORRECTIONS_CELL_VALUES)
+            return name + "'s codebook has D " + std::to_string(book.d().value_or(0)) +
+                   " where its model's contract needs " +
+                   std::to_string(cipher_streams::RGB_CORRECTIONS_CELL_VALUES);
+
+        std::string why;
+        if (has_book) why = codebook_error(book, name);
+        if (why.empty() && has_tables) why = entropy_tables_error(tables, book.k().value_or(0), name);
+        if (why.empty() && has_streams)
+            why = stream_offsets_error(streams, base[std::size_t{last} + 1] - base[first], file_size, name);
+        if (!why.empty()) return why;
+    }
+    return {};
+}
+
 }  // namespace
 
 // MARK: - Entry points
@@ -507,6 +674,8 @@ Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept
             ::Iris::File::primitives::compose_version(header.extension_major(), header.extension_minor());
         if (const std::string encoding = tile_encoding_error(header.tile_table_offset(), version); !encoding.empty())
             return failure(FileError::CONFORMANCE, encoding);
+        if (const std::string cipher = cipher_error(header.tile_table_offset(), __info.file_size); !cipher.empty())
+            return failure(FileError::CONFORMANCE, cipher);
 
         const auto metadata = header.metadata_offset();
         if (!metadata) return to_result(metadata.validate());

@@ -17,7 +17,7 @@
         "NULL_TILE": {
           "type": "u40",
           "value": "0xFFFFFFFFFF",
-          "description": "Indicates a tile offset slot with no encoded tile data.",
+          "description": "Indicates a tile offset slot, or a cipher stream offset slot, with no encoded stream.",
           "errata": "IFE v1.0 published this constant as 0xFFFFFFFFFFFF (48-bit), which cannot fit the 40-bit tile-offset field; this schema corrects the sentinel to the 40-bit maximum."
         },
         "NULL_ID": {
@@ -92,7 +92,7 @@
         },
         "RECOVER_CIPHER": {
           "value": 3,
-          "description": "Tags the CIPHER block, reserved for future Iris Slide use."
+          "description": "Tags the CIPHER block, the codec cipher directory (reserved in 1.0)."
         },
         "RECOVER_METADATA": {
           "value": 4,
@@ -155,6 +155,26 @@
         "RECOVER_FILE_SUMMARY": {
           "value": 18,
           "description": "Tags the FILE_SUMMARY block of byte ranges a reader needs before its first tile."
+        },
+        "RECOVER_CIPHER_ENTRIES": {
+          "value": 19,
+          "description": "Tags the CIPHER_ENTRIES array, the cipher directory."
+        },
+        "RECOVER_CIPHER_ONNX_MODEL": {
+          "value": 20,
+          "description": "Tags a CIPHER_ONNX_MODEL byte array holding a neural network as ONNX model bytes."
+        },
+        "RECOVER_CIPHER_CODEBOOK": {
+          "value": 21,
+          "description": "Tags a CIPHER_CODEBOOK byte array holding a vector-quantisation codebook."
+        },
+        "RECOVER_CIPHER_ENTROPY_TABLES": {
+          "value": 22,
+          "description": "Tags a CIPHER_ENTROPY_TABLES byte array of static symbol frequencies."
+        },
+        "RECOVER_CIPHER_STREAM_OFFSETS": {
+          "value": 23,
+          "description": "Tags a CIPHER_STREAM_OFFSETS array locating each tile's cipher stream."
         }
       }
     }
@@ -333,6 +353,74 @@
         "CLINICAL_FASTFHIR": {
           "value": 3,
           "description": "FastFHIR, the binary encoding of the FHIR resource model; offsets resolve against the start of the stream and the leading bytes carry its magic number, FHIR revision and layout mode."
+        }
+      }
+    }
+  },
+  "model_contracts": {
+    "description": "The contract a CIPHER_ONNX_MODEL follows: the names, shapes, element type and meaning of the tensors a viewer passes in and reads out.",
+    "underlying_type": "u16",
+    "ife_version": {
+      "1.1": {
+        "MODEL_CONTRACT_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no contract."
+        },
+        "MODEL_CONTRACT_RGB_CORRECTIONS": {
+          "value": 1,
+          "description": "The model takes decoded tiles as red, green and blue values from 0 to 1, grouped into cells of 4x4 pixels, and returns a correction for each value; the corrected tile is the decoded tile plus the corrections, clamped to 0 to 1."
+        }
+      }
+    }
+  },
+  "codebook_roles": {
+    "description": "How a viewer applies the CIPHER_CODEBOOK entry a cell takes.",
+    "underlying_type": "u8",
+    "ife_version": {
+      "1.1": {
+        "CODEBOOK_ROLE_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no role."
+        },
+        "CODEBOOK_ROLE_ADDED_AFTER_MODEL": {
+          "value": 1,
+          "description": "The entry a cell takes is added to the model's corrections for that cell before the result is clamped; each value times SCALE is in 8-bit units, so a viewer working from 0 to 1 divides it by 255."
+        }
+      }
+    }
+  },
+  "codebook_dtypes": {
+    "description": "How each value of a CIPHER_CODEBOOK is stored.",
+    "underlying_type": "u8",
+    "ife_version": {
+      "1.1": {
+        "CODEBOOK_DTYPE_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no type."
+        },
+        "CODEBOOK_INT8": {
+          "value": 1,
+          "description": "Each value is a signed 8-bit integer; the value it represents is that integer times SCALE."
+        },
+        "CODEBOOK_FP16": {
+          "value": 2,
+          "description": "Each value is an IEEE 754 binary16 (half-precision) float, used as stored; SCALE is 1.0."
+        }
+      }
+    }
+  },
+  "cipher_streams": {
+    "description": "The format of the per-tile cipher streams a CIPHER_STREAM_OFFSETS array locates.",
+    "underlying_type": "u16",
+    "ife_version": {
+      "1.1": {
+        "CIPHER_STREAM_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no format."
+        },
+        "CIPHER_STREAM_VQ_INDICES": {
+          "value": 1,
+          "description": "Each tile's stream lists the codebook entry every 4x4 pixel cell takes, cells row by row, compressed with rANS in interleaved lanes: LANES u8, a u32 length for each lane, then the lanes' bytes in order."
         }
       }
     }

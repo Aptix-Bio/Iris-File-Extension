@@ -268,7 +268,11 @@ def emit_revision_history(document: dict[str, Any], witness_hash: str) -> str:
         ]
         # The major points as bullets under the summary (D34, SB-1.9,
         # RTM Doc_02); a list right after a labelled item's text nests in it.
-        out += [f"* {_line(change)}" for change in entry.get("changes", [])]
+        # Each ends with the sections it modifies, as cross-references by
+        # title, so a reader knows where to look (amended 2026-12-02).
+        for change in entry.get("changes", []):
+            where = ", ".join(f"xref:{section}[xrefstyle=basic]" for section in change["sections"])
+            out.append(f"* {_line(change['text'])} [{where}]")
         # A revision may carry an erratum: something the version did that its
         # summary should not have to bury, because a reader looking for it is
         # looking for exactly this. Rendered as an admonition inside the list

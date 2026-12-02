@@ -94,6 +94,11 @@ const char* manifest_name(MapEntryType type) {
         case ::Iris::File::Abstraction::MAP_ENTRY_CLINICAL_METADATA:      return "CLINICAL_METADATA";
         case ::Iris::File::Abstraction::MAP_ENTRY_TILE_FRAME:             return "TILE_FRAME";
         case ::Iris::File::Abstraction::MAP_ENTRY_FILE_SUMMARY:           return "FILE_SUMMARY";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ENTRIES:         return "CIPHER_ENTRIES";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ONNX_MODEL:         return "CIPHER_ONNX_MODEL";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_CODEBOOK:        return "CIPHER_CODEBOOK";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ENTROPY_TABLES:  return "CIPHER_ENTROPY_TABLES";
+        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_STREAM_OFFSETS:  return "CIPHER_STREAM_OFFSETS";
     }
     return nullptr;
 }

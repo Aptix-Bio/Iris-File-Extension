@@ -139,6 +139,7 @@ cc_library(
         "src/IFE_Parser.cpp",
         "src/IFE_Window.cpp",
         "src/IFE_Failure.hpp",   # private: how a failure leaves the module (R-8)
+        "src/IFE_CipherStreams.hpp",   # private: the one slicing of a VQ index stream (R-10.20)
     ],
     hdrs = [":src_headers", ":generated_headers"],
     copts = _COPTS,
@@ -219,6 +220,7 @@ cc_binary(
         "src/IFE_Runtime.cpp",
         "src/IFE_Window.cpp",
         "src/IFE_Failure.hpp",
+        "src/IFE_CipherStreams.hpp",
         ":src_headers",
         ":generated_headers",
     ],
