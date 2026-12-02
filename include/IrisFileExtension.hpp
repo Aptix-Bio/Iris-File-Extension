@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -213,6 +214,44 @@ struct IFE_EXPORT CipherEntryInfo {
     const CipherCodebookInfo* codebook = nullptr;   ///< none: an ONNX model alone
 };
 
+/// One cipher entry and the blocks it names, zero-copy, from
+/// `Parser::cipher_entry` (spec, Cipher Entries Array). Every span points into
+/// the parser's mapping and is valid while the mapping is; a multi-byte value
+/// in one is little-endian, read with `Iris::File::load` ("IFE_Bytes.hpp"). A
+/// slot the entry leaves empty is std::nullopt.
+struct IFE_EXPORT CipherEntryView {
+    /// The model the entry's layers run (spec, Cipher ONNX Model).
+    struct Model {
+        constants::ModelContracts contract = constants::ModelContracts::MODEL_CONTRACT_UNDEFINED;
+        std::span<const BYTE>     bytes;   ///< a serialized ONNX ModelProto, verbatim
+    };
+    /// The codebook a VQ index names an entry of (spec, Cipher Codebook).
+    struct Codebook {
+        uint32_t                  k     = 0;    ///< entries, entry 0 included
+        uint16_t                  d     = 0;    ///< values in each entry
+        constants::CodebookRoles  role  = constants::CodebookRoles::CODEBOOK_ROLE_UNDEFINED;
+        constants::CodebookDtypes dtype = constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED;
+        float                     scale = 0.0f; ///< from an int8 value to the value it represents
+        std::span<const BYTE>     values;       ///< K x D values of DTYPE, entry by entry
+    };
+    /// The probability tables the entry's streams are coded against (spec,
+    /// Cipher Entropy Tables).
+    struct EntropyTables {
+        uint8_t precision = 0;   ///< each row sums to 2^precision
+        /// Row r's frequencies at rows[r], a u16 for each symbol, each row its
+        /// own length; a VQ index stream codes with row 0.
+        std::vector<std::span<const BYTE>> rows;
+    };
+    uint16_t firstLayer = 0;   ///< the lowest-resolution layer the entry serves
+    uint16_t lastLayer  = 0;   ///< the highest-resolution layer the entry serves
+    std::optional<Model>         model;
+    std::optional<Codebook>      codebook;
+    std::optional<EntropyTables> entropyTables;
+    /// The format of the entry's cipher streams, whose lanes
+    /// `Parser::cipher_lanes` hands out.
+    std::optional<constants::CipherStreams> streams;
+};
+
 /// Where `Builder::append_cipher` laid a cipher down: the run from `at`, CIPHER
 /// first, then the tiles' cipher streams, `total` bytes in all. `runSize` is
 /// the run alone, FILE_SUMMARY's CIPHER_RUN_SIZE.
@@ -324,6 +363,15 @@ public:
     /// success.
     [[nodiscard]] Result cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
                                       uint8_t& count) const noexcept;
+
+    /// The cipher entry serving @p layer and the blocks it names, zero-copy,
+    /// into @p entry (spec, Cipher Entries Array). std::nullopt when the slide
+    /// has no cipher or no entry serves the layer, an expected outcome. A block
+    /// the entry names that does not validate, a codebook that is not K x D
+    /// values, or entropy tables that are not ROWS distributions is
+    /// CONFORMANCE, naming the entry and the fault; a layer the slide does not
+    /// have is NO_SUCH_TILE. @p entry is written only on success.
+    [[nodiscard]] Result cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept;
 
     /// How many focal planes the tile's stream carries, into @p planes: 1 on a
     /// single-plane layer, 0 for a NULL_TILE entry, otherwise the count its
@@ -556,6 +604,8 @@ public:
      *
      * @throws std::invalid_argument, before anything is claimed, for input that
      *         would break the specification, naming the entry and what;
+     *         std::runtime_error, after the claim, when the run would end past
+     *         the 40-bit offset range its stream entries hold;
      *         std::logic_error after `finalize`.
      */
     CipherRunPlacement append_cipher(std::span<const CipherEntryInfo> entries) const;

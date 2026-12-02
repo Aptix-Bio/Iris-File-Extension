@@ -103,7 +103,7 @@ decide, or forgotten. Mark the second case explicitly with `unspecified` on a
 field or block — one of three values, always with prose saying why:
 
 * `reserved` — the slot is claimed, encoders write nothing, meaning is
-  deferred to a future version (`CIPHER`).
+  deferred to a future version.
 * `external` — another authority defines these bytes; add `specified_by`
   naming it (`ICC_PROFILE` → the ICC specification; `ANNOTATION_BYTES` →
   whichever `annotation_types` value the entry declares).

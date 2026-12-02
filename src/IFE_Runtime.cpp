@@ -19,6 +19,7 @@
 #include "IFE_Primitives.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -479,75 +481,6 @@ std::string tile_encoding_error(const b::TILE_TABLE& table, std::uint32_t file_v
 }
 
 // RTM Cipher_01
-/// Why a codebook cannot be read as K entries of D values, or an empty string.
-/// Preconditions: the block validated, so its COUNT lies inside the file.
-std::string codebook_error(const b::CIPHER_CODEBOOK& book, const std::string& name) {
-    const std::uint64_t K     = book.k().value_or(0);
-    const std::uint64_t D     = book.d().value_or(0);
-    const auto          dtype = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED);
-    const std::uint64_t width = dtype == k::CodebookDtypes::CODEBOOK_INT8   ? 1
-                              : dtype == k::CodebookDtypes::CODEBOOK_FP16   ? 2 : 0;
-    if (K < 2 || D < 1 || width == 0)
-        return name + "'s codebook has K " + std::to_string(K) + ", D " + std::to_string(D) + " and DTYPE " +
-               std::to_string(static_cast<unsigned>(dtype));
-    if (book.count() != K * D * width)
-        return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
-               std::to_string(K * D * width);
-    return {};
-}
-
-/// Why entropy tables are not ROWS probability distributions, or an empty
-/// string: the symbol counts lie inside COUNT, each row holds at least two
-/// symbols, COUNT is exactly the counts and the frequencies, every frequency is
-/// at least 1 and each row sums to 2^PRECISION. Writes row 0's symbol count,
-/// which a VQ index stream compares with its codebook's K.
-/// Preconditions: the block validated, so its COUNT lies inside the file.
-std::string entropy_tables_error(const b::CIPHER_ENTROPY_TABLES& tables, const std::string& name,
-                                 std::uint64_t& row0_symbols) {
-    namespace cs = cipher_streams;
-    const std::uint64_t precision = tables.precision().value_or(0);
-    const std::uint64_t rows      = tables.rows().value_or(0);
-    if (precision < 1 || precision > 16 || rows < 1)
-        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " +
-               std::to_string(rows);
-    const ::Iris::File::ByteSpan run    = tables.bytes();
-    const std::uint64_t          counts = rows * cs::TABLE_SYMBOL_COUNT_BYTES;
-    if (run.size < counts)
-        return name + "'s entropy tables hold " + std::to_string(run.size) +
-               " bytes, short of the symbol counts of their " + std::to_string(rows) + " rows";
-    // Every count first, in 64 bits (65,535 rows of a u32 each cannot wrap it),
-    // so no frequency is read until the whole layout is known to fit COUNT.
-    std::uint64_t need = counts;
-    for (std::uint64_t r = 0; r < rows; ++r) {
-        const std::uint32_t symbols = ::Iris::File::load<std::uint32_t>(run.data + cs::TABLE_SYMBOL_COUNT_BYTES * r);
-        if (symbols < 2)
-            return name + "'s entropy tables' row " + std::to_string(r) + " has " + std::to_string(symbols) +
-                   (symbols == 1 ? " symbol" : " symbols") + ", where a row needs at least 2";
-        need += std::uint64_t{cs::TABLE_FREQUENCY_BYTES} * symbols;
-    }
-    if (need != run.size)
-        return name + "'s entropy tables hold " + std::to_string(run.size) + " bytes where their rows need " +
-               std::to_string(need);
-    const BYTE* frequency = run.data + counts;
-    for (std::uint64_t r = 0; r < rows; ++r) {
-        const std::uint32_t symbols = ::Iris::File::load<std::uint32_t>(run.data + cs::TABLE_SYMBOL_COUNT_BYTES * r);
-        std::uint64_t sum = 0;
-        for (std::uint32_t s = 0; s < symbols; ++s, frequency += cs::TABLE_FREQUENCY_BYTES) {
-            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(frequency);
-            if (f == 0)
-                return name + "'s entropy tables give symbol " + std::to_string(s) + " of row " +
-                       std::to_string(r) + " a frequency of 0";
-            sum += f;
-        }
-        if (sum != (std::uint64_t{1} << precision))
-            return name + "'s entropy tables' row " + std::to_string(r) + " sums to " + std::to_string(sum) +
-                   " where PRECISION " + std::to_string(precision) + " needs " +
-                   std::to_string(std::uint64_t{1} << precision);
-    }
-    row0_symbols = ::Iris::File::load<std::uint32_t>(run.data);
-    return {};
-}
-
 /// Why stream offsets cannot locate the cipher streams of @p tiles tiles, or
 /// an empty string: one entry for each, every stream inside the file, and
 /// every VQ index stream sliced as its lanes say, by the one slicing the
@@ -577,6 +510,7 @@ std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::u
     return {};
 }
 
+// RTM Cipher_01
 /// Why the codec cipher's directory cannot be read, or an empty string (spec,
 /// Codec Cipher and the sections after it). Each entry serves a range of
 /// layers no other entry serves. A codebook needs the entry's model, whose
@@ -606,6 +540,13 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32
     // stops at the first overlap, so the work is bounded by the layer count.
     constexpr std::uint32_t UNSERVED = std::numeric_limits<std::uint32_t>::max();
     std::vector<std::uint32_t> served_by(layers, UNSERVED);
+    // A block may fill a slot in several entries (D36), so each block's own
+    // layout is checked once: a file of many entries naming one large block
+    // then costs that block once, where checking it again for each entry would
+    // cost the entries times the block.
+    std::unordered_set<Offset>                     sound_books;
+    std::unordered_map<Offset, std::uint64_t>      sound_tables;    // -> row 0's symbols
+    std::unordered_map<Offset, std::uint64_t>      sound_streams;   // -> the tile count checked
 
     for (std::uint32_t i = 0; i < entries.count(); ++i) {
         const auto e = entries.entry(i);
@@ -661,15 +602,34 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32
                    std::to_string(cipher_streams::RGB_CORRECTIONS_CELL_VALUES);
 
         std::string   why;
-        std::uint64_t row0 = 0;
-        if (has_book) why = codebook_error(book, name);
-        if (why.empty() && has_tables) why = entropy_tables_error(tables, name, row0);
+        std::uint64_t row0_symbols = 0;
+        if (has_book && !sound_books.contains(book.__offset)) {
+            why = cipher_streams::codebook_error(book, name);
+            if (why.empty()) sound_books.insert(book.__offset);
+        }
+        if (why.empty() && has_tables) {
+            const auto known = sound_tables.find(tables.__offset);
+            if (known != sound_tables.end()) {
+                row0_symbols = known->second;
+            } else {
+                std::array<std::span<const BYTE>, 1> row0{};
+                why          = cipher_streams::entropy_tables_error(tables, name, row0);
+                row0_symbols = row0[0].size() / cipher_streams::TABLE_FREQUENCY_BYTES;
+                if (why.empty()) sound_tables.emplace(tables.__offset, row0_symbols);
+            }
+        }
         // A VQ index stream's symbols are its codebook's entries, coded with row 0.
-        if (why.empty() && vq && row0 != book.k().value_or(0))
-            why = name + "'s entropy tables' row 0 has " + std::to_string(row0) + " symbols where its codebook has K " +
-                  std::to_string(book.k().value_or(0));
-        if (why.empty() && has_streams)
-            why = stream_offsets_error(streams, base[std::size_t{last} + 1] - base[first], file_size, name);
+        if (why.empty() && vq && row0_symbols != book.k().value_or(0))
+            why = name + "'s entropy tables' row 0 has " + std::to_string(row0_symbols) +
+                  " symbols where its codebook has K " + std::to_string(book.k().value_or(0));
+        const std::uint64_t tiles = base[std::size_t{last} + 1] - base[first];
+        if (why.empty() && has_streams) {
+            const auto known = sound_streams.find(streams.__offset);
+            if (known == sound_streams.end() || known->second != tiles) {
+                why = stream_offsets_error(streams, tiles, file_size, name);
+                if (why.empty()) sound_streams[streams.__offset] = tiles;
+            }
+        }
         if (!why.empty()) return why;
     }
     return {};

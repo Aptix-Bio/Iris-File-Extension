@@ -384,8 +384,7 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
     const CipherCodebookInfo* book = entry.codebook;
     if (!book) return {};
     if (entry.model.empty()) return "a codebook needs its entry's ONNX model";
-    const Size width = book->dtype == k::CodebookDtypes::CODEBOOK_INT8 ? 1
-                     : book->dtype == k::CodebookDtypes::CODEBOOK_FP16 ? 2 : 0;
+    const Size width = cs::codebook_value_bytes(book->dtype);
     if (width == 0) return "codebook DTYPE " + std::to_string(static_cast<unsigned>(book->dtype)) + " is undefined";
     if (book->k < 2 || book->d < 1)
         return "a codebook of K " + std::to_string(book->k) + " and D " + std::to_string(book->d);
@@ -460,12 +459,14 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
     const auto refuse = [](const std::string& why) {
         throw std::invalid_argument("IFE Builder: append_cipher: " + why);
     };
-    // Every check precedes the claim, so a refusal takes no space.
+    // Every check of the input precedes the claim, so refused input takes no
+    // space; only the arena's own reach past the u40 range is found after it.
     if (infos.empty()) refuse("the cipher has no entries");
     std::vector<std::vector<Size>> stream_sizes(infos.size());
-    for (Size i = 0; i < infos.size(); ++i)
-        if (const std::string why = cipher_entry_error(infos[i], stream_sizes[i]); !why.empty())
-            refuse("entries[" + std::to_string(i) + "]: " + why);
+    for (Size i = 0; i < infos.size(); ++i) {
+        const std::string why = cipher_entry_error(infos[i], stream_sizes[i]);
+        if (!why.empty()) refuse("entries[" + std::to_string(i) + "]: " + why);
+    }
     // Sorted by FIRST_LAYER, two ranges overlap only where they are adjacent.
     std::vector<Size> order(infos.size());
     for (Size i = 0; i < order.size(); ++i) order[i] = i;

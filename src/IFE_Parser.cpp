@@ -12,7 +12,9 @@
 #include "IrisMemory.hpp"       // priv: Iris::Memory, for create_parser
 
 #include <algorithm>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace Iris::File {
 
@@ -30,12 +32,17 @@ const Abstraction::File& lifted(const Parser_t& parser) {
     return *file;
 }
 
+/// NO_SUCH_TILE, naming the layer, unless the slide has @p layer.
+void require_layer(const Abstraction::File& file, uint32_t layer) {
+    if (layer >= file.tileTable.layers.size())
+        throw Failure(FileError::NO_SUCH_TILE, "IFE Parser: layer " + std::to_string(layer) +
+                      " of a slide with " + std::to_string(file.tileTable.layers.size()) + " layers");
+}
+
 /// The entry for (layer, tile), or NO_SUCH_TILE naming what was asked for.
 const Abstraction::TileEntry& entry_at(const Abstraction::File& file, uint32_t layer, uint32_t tile) {
+    require_layer(file, layer);
     const auto& layers = file.tileTable.layers;
-    if (layer >= layers.size())
-        throw Failure(FileError::NO_SUCH_TILE, "IFE Parser: layer " + std::to_string(layer) +
-                      " of a slide with " + std::to_string(layers.size()) + " layers");
     if (tile >= layers[layer].size())
         throw Failure(FileError::NO_SUCH_TILE, "IFE Parser: tile " + std::to_string(tile) + " of layer " +
                       std::to_string(layer) + ", which has " +
@@ -53,6 +60,45 @@ std::span<const BYTE> span_at(const FileAccessInfo& info, Offset offset, Size si
                       ", SIZE " + std::to_string(size) + ") lies outside the " +
                       std::to_string(info.file_size) + "-byte file");
     return {info.file_ptr + offset, static_cast<std::size_t>(size)};
+}
+
+/// The cipher entry serving @p layer, or std::nullopt when the slide has no
+/// cipher or no entry serves the layer; the first that serves it answers, as
+/// the validator lets only one. CIPHER and its entries are optional slots:
+/// NULL_OFFSET is none, and anything else must be the block it claims before
+/// a field of it is read, so a damaged one is refused rather than read past
+/// or taken for absent.
+/// Preconditions: the slide lifted, so its header and tile table validated.
+std::optional<b::CIPHER_ENTRIES::CIPHER_ENTRY> serving_entry(const FileAccessInfo& info, uint32_t layer) {
+    const b::FILE_HEADER header = versioned_root(info.file_ptr, info.file_size);
+    const b::CIPHER      cipher = header.tile_table_offset().cipher_offset();
+    if (cipher.__offset == k::NULL_OFFSET) return std::nullopt;
+    if (!cipher)
+        throw Failure(FileError::CONFORMANCE, "IFE Parser: the codec cipher at " +
+                                                  std::to_string(cipher.__offset) + " does not validate");
+    const b::CIPHER_ENTRIES entries = cipher.entries_offset();
+    if (entries.__offset == k::NULL_OFFSET) return std::nullopt;   // a 1.0 cipher: reserved, no entries
+    if (!entries) throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher entries array does not validate");
+    for (uint32_t i = 0; i < entries.count(); ++i) {
+        const auto e = entries.entry(i);
+        if (layer >= e.first_layer().value_or(0) && layer <= e.last_layer().value_or(0)) return e;
+    }
+    return std::nullopt;
+}
+
+/// Whether an entry's slot names @p block: false for NULL_OFFSET, and
+/// CONFORMANCE, naming the slot, for a block that does not validate.
+template <class Block>
+bool names(const Block& block, const std::string& entry, const char* slot) {
+    if (block.__offset == k::NULL_OFFSET) return false;
+    if (!block)
+        throw Failure(FileError::CONFORMANCE, "IFE Parser: " + entry + "'s " + slot + " at " +
+                                                  std::to_string(block.__offset) + " does not validate");
+    return true;
+}
+
+std::span<const BYTE> span_of(const ByteSpan& run) {
+    return {run.data, static_cast<std::size_t>(run.size)};
 }
 
 }  // namespace
@@ -98,30 +144,12 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
 
         // The entry serving this layer, and the stream offsets in its slot. A
         // tile's place among its entry's tiles counts from FIRST_LAYER's first.
-        const b::FILE_HEADER    header  = versioned_root(m_info.file_ptr, m_info.file_size);
-        const b::CIPHER cipher = header.tile_table_offset().cipher_offset();
-        // An optional slot: NULL_OFFSET is no cipher, and anything else must be
-        // the block it claims before a field of it is read, so a damaged one is
-        // refused rather than read past or taken for absent.
-        if (cipher.__offset != k::NULL_OFFSET && !cipher)
-            throw Failure(FileError::CONFORMANCE, "IFE Parser: the codec cipher at " +
-                                                      std::to_string(cipher.__offset) + " does not validate");
-        const b::CIPHER_ENTRIES entries = cipher.__offset == k::NULL_OFFSET ? b::CIPHER_ENTRIES{}
-                                                                            : cipher.entries_offset();
-        b::CIPHER_STREAM_OFFSETS streams;
+        const auto served = serving_entry(m_info, layer);
+        const b::CIPHER_STREAM_OFFSETS streams = served ? served->stream_offsets_offset() : b::CIPHER_STREAM_OFFSETS{};
         uint64_t index = tile;
-        if (entries.__offset != k::NULL_OFFSET) {
-            if (const b::Status s = entries.validate(); !s)
-                throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher entries array does not validate");
-            for (uint32_t i = 0; i < entries.count(); ++i) {
-                const auto     e     = entries.entry(i);
-                const uint16_t first = e.first_layer().value_or(0);
-                if (layer < first || layer > e.last_layer().value_or(0)) continue;
-                streams = e.stream_offsets_offset();
-                for (uint32_t l = first; l < layer; ++l) index += file.tileTable.layers[l].size();
-                break;
-            }
-        }
+        if (served)
+            for (uint32_t l = served->first_layer().value_or(0); l < layer; ++l)
+                index += file.tileTable.layers[l].size();
         if (streams.__offset == k::NULL_OFFSET) {   // no cipher, no entry, or a model alone: no lanes
             count = 0;
             return;
@@ -152,6 +180,51 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
         if (const std::string why = cipher_streams::slice_vq_lanes(stream, lanes, sliced); !why.empty())
             throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream " + why);
         count = sliced;
+    });
+}
+
+// RTM Cipher_02 (R-10.20.16)
+Result Parser_t::cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept
+{
+    return boundary("Parser::cipher_entry", [&] {
+        require_layer(lifted(*this), layer);
+        const auto served = serving_entry(m_info, layer);
+        if (!served) {   // no cipher, or no entry serves this layer
+            entry.reset();
+            return;
+        }
+        const std::string name = "the cipher entry serving layer " + std::to_string(layer);
+        CipherEntryView view{.firstLayer = served->first_layer().value_or(0),
+                             .lastLayer  = served->last_layer().value_or(0)};
+        if (const b::CIPHER_ONNX_MODEL model = served->onnx_model_offset(); names(model, name, "ONNX model"))
+            view.model = CipherEntryView::Model{
+                .contract = model.contract().value_or(k::ModelContracts::MODEL_CONTRACT_UNDEFINED),
+                .bytes    = span_of(model.bytes())};
+        // A codebook and tables are checked as the validator checks them, so
+        // each span handed out holds exactly what K x D or its rows describe.
+        if (const b::CIPHER_CODEBOOK book = served->codebook_offset(); names(book, name, "codebook")) {
+            if (const std::string why = cipher_streams::codebook_error(book, name); !why.empty())
+                throw Failure(FileError::CONFORMANCE, "IFE Parser: " + why);
+            view.codebook = CipherEntryView::Codebook{
+                .k      = book.k().value_or(0),
+                .d      = book.d().value_or(0),
+                .role   = book.role().value_or(k::CodebookRoles::CODEBOOK_ROLE_UNDEFINED),
+                .dtype  = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED),
+                .scale  = book.scale().value_or(0.0f),
+                .values = span_of(book.bytes())};
+        }
+        if (const b::CIPHER_ENTROPY_TABLES tables = served->entropy_tables_offset();
+            names(tables, name, "entropy tables")) {
+            CipherEntryView::EntropyTables read{.precision = tables.precision().value_or(0),
+                                                .rows      = std::vector<std::span<const BYTE>>(tables.rows().value_or(0))};
+            const std::string why = cipher_streams::entropy_tables_error(tables, name, read.rows);
+            if (!why.empty()) throw Failure(FileError::CONFORMANCE, "IFE Parser: " + why);
+            view.entropyTables = std::move(read);
+        }
+        if (const b::CIPHER_STREAM_OFFSETS streams = served->stream_offsets_offset();
+            names(streams, name, "stream offsets"))
+            view.streams = streams.stream().value_or(k::CipherStreams::CIPHER_STREAM_UNDEFINED);
+        entry = std::move(view);
     });
 }
 
@@ -232,6 +305,9 @@ Result Parser::tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stream
 Result Parser::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
                             uint8_t& count) const noexcept {
     return get()->cipher_lanes(layer, tile, lanes, count);
+}
+Result Parser::cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept {
+    return get()->cipher_entry(layer, entry);
 }
 Result Parser::tile_planes(uint32_t layer, uint32_t tile, uint16_t& planes) const noexcept {
     return get()->tile_planes(layer, tile, planes);

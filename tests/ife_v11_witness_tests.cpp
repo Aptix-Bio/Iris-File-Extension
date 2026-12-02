@@ -14,11 +14,13 @@
  * here.
  */
 #include "IFE_Blocks.hpp"
+#include "IrisFileExtension.hpp"
 #include "ife_corpus_path.hpp"
 #include "ife_v11_fixture.hpp"
 
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -122,8 +124,34 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
     }
     IFE_CHECK(tables.bytes().size == table_at);
 
+    // The same entry through the Parser, zero-copy: each span is its block's own bytes.
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> view;
+    IFE_CHECK(parser.cipher_entry(0, view).succeeded() && view && view->model && view->codebook &&
+              view->entropyTables);
+    if (view && view->model && view->codebook && view->entropyTables) {
+        IFE_CHECK(view->firstLayer == 0 && view->lastLayer == 0);
+        IFE_CHECK(view->model->bytes.data() == model.bytes().data && view->model->bytes.size() == c.model.size());
+        IFE_CHECK(view->codebook->k == c.k && view->codebook->d == c.d && view->codebook->scale == c.scale &&
+                  view->codebook->values.data() == book.bytes().data &&
+                  view->codebook->values.size() == std::size_t{c.k} * c.d);
+        IFE_CHECK(view->entropyTables->precision == c.precision && view->entropyTables->rows.size() == c.rows.size());
+        for (std::size_t r = 0; r < c.rows.size() && r < view->entropyTables->rows.size(); ++r) {
+            const std::span<const BYTE> row = view->entropyTables->rows[r];
+            IFE_CHECK(row.size() == 2 * c.rows[r].size());
+            for (std::size_t s = 0; s < c.rows[r].size() && 2 * s < row.size(); ++s)
+                IFE_CHECK(::Iris::File::load<std::uint16_t>(row.data() + 2 * s) == c.rows[r][s]);
+        }
+        IFE_CHECK(view->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
+    }
+
     // Each tile's stream: NULL_TILE where omitted, else LANES, LENGTHS and the runs.
     const auto streams = cipher_entry.stream_offsets_offset();
+    // The five cipher blocks' own no-arg validate_deep(), as FILE_SUMMARY's
+    // above: the walk reaches them through the VisitPath form alone.
+    IFE_CHECK(static_cast<bool>(cipher_entries.validate_deep()) && static_cast<bool>(model.validate_deep()) &&
+              static_cast<bool>(book.validate_deep()) && static_cast<bool>(tables.validate_deep()) &&
+              static_cast<bool>(streams.validate_deep()));
     IFE_CHECK(static_cast<std::uint16_t>(streams.stream().value_or(k::CipherStreams{})) == c.stream_format);
     IFE_CHECK(streams.count() == e.tile_count && c.lanes.size() == e.tile_count);
     for (std::uint32_t tile = 0; tile < streams.count() && tile < c.lanes.size(); ++tile) {

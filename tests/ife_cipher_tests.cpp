@@ -2,7 +2,8 @@
  * @file ife_cipher_tests.cpp
  * @brief The codec cipher (R-10.20): its levels of optionality, every rule
  *        `validate_file_structure` enforces on its entries, the Builder that
- *        appends one to a slide already written, and the Parser's lanes.
+ *        appends one to a slide already written, and the Parser's lanes and
+ *        entries.
  *
  * Each entry serves a range of layers and holds a slot for its ONNX model, its
  * codebook, its entropy tables and its cipher stream offsets. The rule tests
@@ -27,6 +28,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -198,6 +200,13 @@ std::vector<BYTE> slide(const Cipher& c, const std::vector<std::uint32_t>& tiles
     return finished(builder, tiles, cipher_at, c.tile_length);
 }
 
+/// @p f with its header stamped `major.minor`, read as a file of that version.
+std::vector<BYTE> stamped(std::vector<BYTE> f, std::uint16_t major, std::uint16_t minor) {
+    ::Iris::File::store<std::uint16_t>(f.data() + b::FILE_HEADER::offset::EXTENSION_MAJOR, major);
+    ::Iris::File::store<std::uint16_t>(f.data() + b::FILE_HEADER::offset::EXTENSION_MINOR, minor);
+    return f;
+}
+
 bool validates(const std::vector<BYTE>& f) {
     return ::Iris::File::validate_file_structure({f.data(), f.size()}).succeeded();
 }
@@ -213,6 +222,7 @@ bool refused(const std::vector<BYTE>& f, const char* why) {
 }
 
 // ---- the levels of optionality (spec: ife-cipher) ------------------------ //
+// RTM Cipher_01, through each rule section below to the Builder's.
 
 void test_level_1_no_cipher_validates() {
     IFE_CHECK(validates(slide({.present = false})));
@@ -369,6 +379,7 @@ void test_lane_with_a_partial_refill_is_refused() {
 }
 
 // ---- the Builder, appending to a slide already written (R-10.20.5) -------- //
+// RTM Cipher_02, with the Parser's lanes and entries below.
 
 const std::vector<BYTE> LANE0 = lane_run(2), LANE1 = lane_run(1);
 const std::vector<std::span<const BYTE>> LANES = {LANE0, LANE1};
@@ -579,6 +590,130 @@ void test_a_slide_without_a_cipher_has_no_lanes() {
     std::filesystem::remove(path);
 }
 
+// ---- the Parser's entries (spec: ife-cipher-entries) -------------------- //
+// R-10.20.16 (RTM Cipher_02).
+
+/// Whether @p row holds @p expected as little-endian u16 frequencies.
+bool holds(std::span<const BYTE> row, const std::vector<std::uint16_t>& expected) {
+    if (row.size() != 2 * expected.size()) return false;
+    for (std::size_t s = 0; s < expected.size(); ++s)
+        if (::Iris::File::load<std::uint16_t>(row.data() + 2 * s) != expected[s]) return false;
+    return true;
+}
+
+bool same_bytes(std::span<const BYTE> bytes, const std::vector<BYTE>& expected) {
+    return bytes.size() == expected.size() && std::memcmp(bytes.data(), expected.data(), expected.size()) == 0;
+}
+
+void test_the_parser_reads_the_entry_serving_a_layer() {
+    const std::vector<::Iris::File::CipherTileLanes> tiles = {LANES, {}};
+    const auto book = codebook_info(tiles);
+    const std::vector<::Iris::File::CipherEntryInfo> entries = {{.model = ONNX, .codebook = &book}};
+    const auto a = appended("ife_cipher_tests_entry.iris", entries);
+    ::Iris::File::Parser parser;
+    IFE_CHECK(::Iris::File::create_parser({.filepath = a.path}, parser).succeeded());
+    std::optional<::Iris::File::CipherEntryView> entry;
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded());
+    IFE_CHECK(entry.has_value());
+    if (entry) {
+        IFE_CHECK(entry->firstLayer == 0 && entry->lastLayer == 0);
+        IFE_CHECK(entry->model.has_value() &&
+                  entry->model->contract == k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS &&
+                  same_bytes(entry->model->bytes, ONNX));
+        IFE_CHECK(entry->codebook.has_value() && entry->codebook->k == 2 && entry->codebook->d == 48 &&
+                  entry->codebook->role == k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL &&
+                  entry->codebook->dtype == k::CodebookDtypes::CODEBOOK_INT8 &&
+                  entry->codebook->scale == 1.0f / 32.0f && same_bytes(entry->codebook->values, VALUES));
+        IFE_CHECK(entry->entropyTables.has_value() && entry->entropyTables->precision == book.precision &&
+                  entry->entropyTables->rows.size() == 1 && holds(entry->entropyTables->rows[0], FREQUENCIES));
+        IFE_CHECK(entry->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
+    }
+    parser = {};
+    std::filesystem::remove(a.path);
+}
+
+void test_a_model_alone_reads_with_its_other_slots_empty() {
+    const std::vector<::Iris::File::CipherEntryInfo> entries = {{.model = ONNX}};
+    const auto a = appended("ife_cipher_tests_entry_model.iris", entries);
+    ::Iris::File::Parser parser;
+    IFE_CHECK(::Iris::File::create_parser({.filepath = a.path}, parser).succeeded());
+    std::optional<::Iris::File::CipherEntryView> entry;
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded() && entry.has_value());
+    if (entry)
+        IFE_CHECK(entry->model.has_value() && same_bytes(entry->model->bytes, ONNX) && !entry->codebook &&
+                  !entry->entropyTables && !entry->streams);
+    parser = {};
+    std::filesystem::remove(a.path);
+}
+
+void test_the_parser_reads_each_row_at_its_own_length() {
+    const std::vector<std::uint16_t> row1 = {0x4000, 0x4000, 0x4000, 0x4000};
+    const std::vector<std::uint16_t> row2 = {0x8000, 0x4000, 0x2000, 0x1000, 0x1000};
+    const auto f = slide({.codebook = true, .more_rows = {row1, row2}});
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry;
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded());
+    IFE_CHECK(entry && entry->entropyTables && entry->entropyTables->rows.size() == 3);
+    if (entry && entry->entropyTables && entry->entropyTables->rows.size() == 3) {
+        IFE_CHECK(holds(entry->entropyTables->rows[0], {0x8000, 0x8000}));
+        IFE_CHECK(holds(entry->entropyTables->rows[1], row1));
+        IFE_CHECK(holds(entry->entropyTables->rows[2], row2));
+    }
+}
+
+void test_a_layer_no_entry_serves_reads_as_none() {
+    // One entry serving layer 0 of a two-layer pyramid.
+    const auto f = slide({}, {1, 1});
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry = ::Iris::File::CipherEntryView{.firstLayer = 7};
+    IFE_CHECK(parser.cipher_entry(1, entry).succeeded() && !entry);
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded() && entry && entry->model);
+    // A layer the slide does not have, which leaves the output as it was.
+    const auto missing = parser.cipher_entry(2, entry);
+    IFE_CHECK(missing.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::NO_SUCH_TILE &&
+              missing.message.find("layer 2") != std::string::npos && entry && entry->model);
+}
+
+void test_a_slide_without_a_cipher_has_no_entry() {
+    const auto f = plain_slide();
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry = ::Iris::File::CipherEntryView{};
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded() && !entry);
+}
+
+// ---- the cipher across versions (IfeVersionGate) ------------------------- //
+// RTM Cipher_01, Cipher_02.
+
+void test_a_newer_files_stream_format_is_left_to_its_decoder() {
+    // Refused at 1.1 (test_a_stream_format_no_version_defines_is_refused); a
+    // newer version may define format 7, so its file validates.
+    IFE_CHECK(validates(stamped(slide({.codebook = true, .stream_format = 7}), 1, 2)));
+}
+
+void test_a_1_0_cipher_is_reserved_and_names_no_entry() {
+    // At 1.0 CIPHER is a bare, reserved header: ENTRIES_OFFSET is 1.1's, so a
+    // 1.0 reader of the same bytes finds no entry and no lanes.
+    const auto f = stamped(slide({}), 1, 0);
+    IFE_CHECK(validates(f));
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry = ::Iris::File::CipherEntryView{};
+    IFE_CHECK(parser.cipher_entry(0, entry).succeeded() && !entry);
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 9;
+    IFE_CHECK(parser.cipher_lanes(0, 0, lanes, count).succeeded() && count == 0);
+}
+
+void test_a_codebook_breaking_its_layout_is_not_read() {
+    // COUNT one byte past K x D: refused before a span of the wrong length is handed out.
+    const auto f = slide({.codebook = true, .codebook_extra = 1});
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry = ::Iris::File::CipherEntryView{.firstLayer = 7};
+    const auto read = parser.cipher_entry(0, entry);
+    IFE_CHECK(read.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::CONFORMANCE &&
+              read.message.find("where K x D needs 96") != std::string::npos);
+    IFE_CHECK(entry && entry->firstLayer == 7);   // written only on success
+}
+
 }  // namespace
 
 int main() {
@@ -620,6 +755,14 @@ int main() {
     test_the_parser_hands_out_each_lane();
     test_two_entries_each_serve_their_own_layers();
     test_a_slide_without_a_cipher_has_no_lanes();
+    test_the_parser_reads_the_entry_serving_a_layer();
+    test_a_model_alone_reads_with_its_other_slots_empty();
+    test_the_parser_reads_each_row_at_its_own_length();
+    test_a_layer_no_entry_serves_reads_as_none();
+    test_a_slide_without_a_cipher_has_no_entry();
+    test_a_codebook_breaking_its_layout_is_not_read();
+    test_a_newer_files_stream_format_is_left_to_its_decoder();
+    test_a_1_0_cipher_is_reserved_and_names_no_entry();
     if (g_failures == 0) std::printf("ife_cipher_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }
