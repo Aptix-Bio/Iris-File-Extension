@@ -68,7 +68,8 @@
             "ife-cipher-codebook",
             "ife-cipher-entropy-tables",
             "ife-cipher-stream-offsets",
-            "ife-cipher-vq-indices"
+            "ife-cipher-vq-indices",
+            "ife-recovery-codes"
           ]
         },
         {

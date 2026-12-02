@@ -1,17 +1,20 @@
 /**
  * @file IFE_CipherStreams.hpp
- * @brief The one slicing of a VQ index stream into its rANS lanes (spec,
- *        Cipher Stream Offsets Array). Private.
+ * @brief The one reading of the codec cipher's payloads: a VQ index stream
+ *        sliced into its rANS lanes (spec, Cipher Stream Offsets Array), a
+ *        codebook checked as K x D values, and entropy tables sliced into their
+ *        rows (spec, Cipher Codebook, Cipher Entropy Tables). Private.
  *
- * The validator checks a stream with it, the Parser hands out the lanes with
- * it and the Builder lays a stream down by its lane rule, so the three agree
- * on the layout by construction. IFE slices the lanes and never decodes them:
- * what a lane's bytes decode to is the codec's business (CLAUDE.md, "Tile
- * stream contents are not this library's business").
+ * The validator checks with it, the Parser hands out lanes, values and rows
+ * with it, and the Builder lays a stream down by its lane rule, so the three
+ * agree on the layout by construction. IFE slices the payloads and never
+ * decodes them: what a lane's bytes decode to is the codec's business
+ * (CLAUDE.md, "Tile stream contents are not this library's business").
  */
 #ifndef IFE_CipherStreams_hpp
 #define IFE_CipherStreams_hpp
 
+#include "IFE_Blocks.hpp"
 #include "IFE_Bytes.hpp"
 
 #include <cstdint>
@@ -85,6 +88,93 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
         at += run_of(l);
     }
     count = static_cast<std::uint8_t>(lane_count);
+    return {};
+}
+
+/// The bytes one codebook value of @p dtype takes, or 0 for a DTYPE this
+/// version does not define. A switch with no default, so a new member is a
+/// compiler diagnostic here.
+[[nodiscard]] inline std::uint64_t codebook_value_bytes(constants::CodebookDtypes dtype) noexcept {
+    switch (dtype) {
+        case constants::CodebookDtypes::CODEBOOK_INT8:            return 1;
+        case constants::CodebookDtypes::CODEBOOK_FP16:            return 2;
+        case constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED: break;
+    }
+    return 0;
+}
+
+// RTM Cipher_01 (the validator), Cipher_02 (the Parser)
+/// Why a codebook cannot be read as K entries of D values, or an empty string.
+/// Preconditions: the block validated, so its COUNT lies inside the file.
+[[nodiscard]] inline std::string codebook_error(const blocks::CIPHER_CODEBOOK& book, const std::string& name) {
+    namespace k = ::Iris::File::constants;
+    const std::uint64_t K     = book.k().value_or(0);
+    const std::uint64_t D     = book.d().value_or(0);
+    const auto          dtype = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED);
+    const std::uint64_t width = codebook_value_bytes(dtype);
+    if (K < 2 || D < 1 || width == 0)
+        return name + "'s codebook has K " + std::to_string(K) + ", D " + std::to_string(D) + " and DTYPE " +
+               std::to_string(static_cast<unsigned>(dtype));
+    if (book.count() != K * D * width)
+        return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
+               std::to_string(K * D * width);
+    return {};
+}
+
+// RTM Cipher_01 (the validator), Cipher_02 (the Parser)
+/// Why entropy tables are not ROWS probability distributions, or an empty
+/// string: the symbol counts lie inside COUNT, each row holds at least two
+/// symbols, COUNT is exactly the counts and the frequencies, every frequency is
+/// at least 1 and each row sums to 2^PRECISION. Writes row r's frequencies, a
+/// little-endian u16 for each symbol, into @p rows[r] while it has room; a
+/// caller that wants row 0 alone, as a VQ index stream does, makes room for one.
+/// Preconditions: the block validated, so its COUNT lies inside the file.
+[[nodiscard]] inline std::string entropy_tables_error(const blocks::CIPHER_ENTROPY_TABLES& tables,
+                                                      const std::string& name,
+                                                      std::span<std::span<const BYTE>> rows) {
+    const std::uint64_t precision = tables.precision().value_or(0);
+    const std::uint64_t row_count = tables.rows().value_or(0);
+    if (precision < 1 || precision > 16 || row_count < 1)
+        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " +
+               std::to_string(row_count);
+    const ::Iris::File::ByteSpan run    = tables.bytes();
+    const std::uint64_t          counts = row_count * TABLE_SYMBOL_COUNT_BYTES;
+    if (run.size < counts)
+        return name + "'s entropy tables hold " + std::to_string(run.size) +
+               " bytes, short of the symbol counts of their " + std::to_string(row_count) + " rows";
+    const auto symbols_of = [&run](std::uint64_t r) {
+        return ::Iris::File::load<std::uint32_t>(run.data + TABLE_SYMBOL_COUNT_BYTES * r);
+    };
+    // Every count first, in 64 bits (65,535 rows of a u32 each cannot wrap it),
+    // so no frequency is read until the whole layout is known to fit COUNT.
+    std::uint64_t need = counts;
+    for (std::uint64_t r = 0; r < row_count; ++r) {
+        const std::uint32_t symbols = symbols_of(r);
+        if (symbols < 2)
+            return name + "'s entropy tables' row " + std::to_string(r) + " has " + std::to_string(symbols) +
+                   (symbols == 1 ? " symbol" : " symbols") + ", where a row needs at least 2";
+        need += std::uint64_t{TABLE_FREQUENCY_BYTES} * symbols;
+    }
+    if (need != run.size)
+        return name + "'s entropy tables hold " + std::to_string(run.size) + " bytes where their rows need " +
+               std::to_string(need);
+    const BYTE* frequency = run.data + counts;
+    for (std::uint64_t r = 0; r < row_count; ++r) {
+        const std::uint32_t symbols = symbols_of(r);
+        if (r < rows.size()) rows[r] = {frequency, std::size_t{TABLE_FREQUENCY_BYTES} * symbols};
+        std::uint64_t sum = 0;
+        for (std::uint32_t s = 0; s < symbols; ++s, frequency += TABLE_FREQUENCY_BYTES) {
+            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(frequency);
+            if (f == 0)
+                return name + "'s entropy tables give symbol " + std::to_string(s) + " of row " +
+                       std::to_string(r) + " a frequency of 0";
+            sum += f;
+        }
+        if (sum != (std::uint64_t{1} << precision))
+            return name + "'s entropy tables' row " + std::to_string(r) + " sums to " + std::to_string(sum) +
+                   " where PRECISION " + std::to_string(precision) + " needs " +
+                   std::to_string(std::uint64_t{1} << precision);
+    }
     return {};
 }
 

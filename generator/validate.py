@@ -143,6 +143,7 @@ _DATE = re.compile(r"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?\b")
 _PROSE_KEYS = frozenset({"description", "reason", "requirement", "errata", "specified_by"})
 
 
+# RTM Doc_03
 def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
                 header_doc: dict[str, Any], narrative: str | None) -> list[str]:
     """Where the specification's text carries a date (D38).

@@ -30,8 +30,8 @@
  *   4. an abstraction that is returned hands out only ranges inside the file:
  *      every tile entry that is not NULL_TILE, and every image;
  *   5. the Parser's spans lie inside the mapping, tile_planes() answers for
- *      every tile the abstraction accepted, and cipher_lanes() answers for
- *      every tile of a file that validated;
+ *      every tile the abstraction accepted, and cipher_lanes() and
+ *      cipher_entry() answer for every tile and layer of a file that validated;
  *   6. the sweep actually damages things (a harness that corrupts nothing
  *      passes everything).
  *
@@ -46,6 +46,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -134,6 +135,21 @@ void check_parser(const std::vector<BYTE>& f, bool valid) {
                 ++g_failures;
             }
         }
+    // Each layer's cipher entry, under the same promise.
+    for (std::uint32_t l = 0; l < file->tileTable.layers.size(); ++l) {
+        std::optional<CipherEntryView> entry;
+        const Result read = parser.cipher_entry(l, entry);
+        if (read.succeeded() && entry) {
+            if (entry->model) IFE_CHECK(inside(entry->model->bytes, f));
+            if (entry->codebook) IFE_CHECK(inside(entry->codebook->values, f));
+            if (entry->entropyTables)
+                for (const std::span<const BYTE> row : entry->entropyTables->rows) IFE_CHECK(inside(row, f));
+        } else if (read.failed() && valid) {
+            std::fprintf(stderr, "FAIL: the file validated, then layer %u's cipher entry was refused: %s\n",
+                         l, read.message.c_str());
+            ++g_failures;
+        }
+    }
     for (const auto& [label, image] : file->images) {
         const Result read = parser.image(label, stream);
         IFE_CHECK(read.succeeded() && inside(stream, f));
