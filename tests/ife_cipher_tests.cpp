@@ -383,6 +383,7 @@ void test_lane_with_a_partial_refill_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .stream = one_lane(4 + 3)}), "not a whole number of 16-bit refills"));
 }
 
+// RTM Cipher_01, Cipher_02
 // The three rules of ife-cipher-codebook and ife-cipher-vq-indices a reader
 // relies on: a NULL_TILE stream decodes as entry 0, so entry 0 corrects nothing;
 // SCALE multiplies only CODEBOOK_INT8 values; and a lane's state starts at 2^16
@@ -537,7 +538,7 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     std::vector<BYTE> nonzero = VALUES;
     nonzero[3] = 1;
     book.values = nonzero;
-    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "codebook entry 0 is not all zero"));
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "codebook entry 0 holds 1 at byte 3"));
     book = codebook_info(tiles);
     const std::vector<BYTE> wide(Size{2} * 48 * 2, 0);
     book.dtype = k::CodebookDtypes::CODEBOOK_FP16;
