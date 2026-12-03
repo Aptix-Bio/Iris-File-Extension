@@ -482,12 +482,13 @@ std::string tile_encoding_error(const b::TILE_TABLE& table, std::uint32_t file_v
 
 // RTM Cipher_01
 /// Why stream offsets cannot locate the cipher streams of @p tiles tiles, or
-/// an empty string: one entry for each, every stream inside the file, and
-/// every VQ index stream sliced as its lanes say, by the one slicing the
-/// Parser and the Builder use.
+/// an empty string: one entry for each, every stream placed as a tile's
+/// stream is (tile_entry_error: after the file header, whose extent is
+/// @p header_end, and inside the file), and every VQ index stream sliced as
+/// its lanes say, by the one slicing the Parser and the Builder use.
 /// Preconditions: the block validated, so its entries lie inside the file.
 std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::uint64_t tiles, Size file_size,
-                                 const std::string& name) {
+                                 Size header_end, const std::string& name) {
     if (streams.count() != tiles)
         return name + "'s stream offsets locate " + std::to_string(streams.count()) + " cipher streams for the " +
                std::to_string(tiles) + " tiles of its layers";
@@ -496,12 +497,11 @@ std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::u
         const auto          entry = streams.entry(t);
         const std::uint64_t at    = entry.offset().value_or(k::NULL_TILE);
         const std::uint32_t bytes = entry.size_field().value_or(0);
-        if (at == k::NULL_TILE) continue;   // omitted: every cell is codebook entry 0
-        // Never `at + bytes > file_size`: subtract instead.
-        if (at > file_size || file_size - at < bytes)
-            return name + "'s stream offsets place tile " + std::to_string(t) + "'s cipher stream at " +
-                   std::to_string(at) + " (SIZE " + std::to_string(bytes) + ") outside the file";
-        if (!vq) continue;
+        // NULL_TILE omits the stream: every cell is codebook entry 0.
+        if (const char* placed = tile_entry_error(at, bytes, file_size, header_end))
+            return name + "'s stream offsets: tile " + std::to_string(t) + "'s cipher stream (OFFSET " +
+                   std::to_string(at) + ", SIZE " + std::to_string(bytes) + ") " + placed;
+        if (at == k::NULL_TILE || !vq) continue;
         std::uint8_t lanes = 0;
         const std::string why = cipher_streams::slice_vq_lanes({streams.__base + at, bytes}, {}, lanes);
         if (!why.empty())
@@ -550,10 +550,11 @@ std::string entropy_tables_error_once(const b::CIPHER_ENTROPY_TABLES& tables, co
 /// @p sound keeps the count a block was checked against, since two entries
 /// naming one block may serve different numbers of tiles.
 std::string stream_offsets_error_once(const b::CIPHER_STREAM_OFFSETS& streams, std::uint64_t tiles, Size file_size,
-                                      const std::string& name, std::unordered_map<Offset, std::uint64_t>& sound) {
+                                      Size header_end, const std::string& name,
+                                      std::unordered_map<Offset, std::uint64_t>& sound) {
     const auto known = sound.find(streams.__offset);
     if (known != sound.end() && known->second == tiles) return {};
-    std::string why = stream_offsets_error(streams, tiles, file_size, name);
+    std::string why = stream_offsets_error(streams, tiles, file_size, header_end, name);
     if (why.empty()) sound[streams.__offset] = tiles;
     return why;
 }
@@ -570,7 +571,7 @@ std::string stream_offsets_error_once(const b::CIPHER_STREAM_OFFSETS& streams, s
 /// Preconditions: validate_deep passed, so CIPHER, its entries array and every
 /// block a slot names validated as the slot's type; walk_tile_entries passed,
 /// so the layer extents sum to the tile offsets array's COUNT.
-std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32_t version) {
+std::string cipher_error(const b::TILE_TABLE& table, Size file_size, Size header_end, std::uint32_t version) {
     const b::CIPHER cipher = table.cipher_offset();
     if (cipher.__offset == k::NULL_OFFSET) return {};
     const b::CIPHER_ENTRIES entries = cipher.entries_offset();
@@ -657,7 +658,7 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32
                   " symbols where its codebook has K " + std::to_string(book.k().value_or(0));
         const std::uint64_t tiles = base[std::size_t{last} + 1] - base[first];
         if (why.empty() && has_streams)
-            why = stream_offsets_error_once(streams, tiles, file_size, name, sound_streams);
+            why = stream_offsets_error_once(streams, tiles, file_size, header_end, name, sound_streams);
         if (!why.empty()) return why;
     }
     return {};
@@ -694,7 +695,7 @@ Result IFE_EXPORT validate_file_structure(const FileAccessInfo& __info) noexcept
             ::Iris::File::primitives::compose_version(header.extension_major(), header.extension_minor());
         if (const std::string encoding = tile_encoding_error(header.tile_table_offset(), version); !encoding.empty())
             return failure(FileError::CONFORMANCE, encoding);
-        if (const std::string cipher = cipher_error(header.tile_table_offset(), __info.file_size, version);
+        if (const std::string cipher = cipher_error(header.tile_table_offset(), __info.file_size, header.extent(), version);
             !cipher.empty())
             return failure(FileError::CONFORMANCE, cipher);
 

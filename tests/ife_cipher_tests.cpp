@@ -103,6 +103,8 @@ struct Cipher {
     std::size_t  stream_entries = 1;   ///< the stream offsets' COUNT; the entry's layers hold one tile
     std::vector<BYTE> stream;          ///< the tile's cipher stream; empty omits it (level 3)
     Size stream_extra = 0;             ///< bytes added to the stream's SIZE past what its lanes hold
+    /// The stream offsets entry's OFFSET in place of where the stream was laid down.
+    std::optional<Offset> stream_offset;
     /// The last word on the entries, after the first names compose()'s blocks.
     std::function<void(std::vector<b::CipherEntry>&, const Blocks&)> edit;
     std::uint16_t codebook_d  = 48;    ///< values an entry; MODEL_CONTRACT_RGB_CORRECTIONS has 48 a cell
@@ -155,6 +157,7 @@ Offset compose(const Builder& builder, const Cipher& c) {
             tile.OFFSET = builder->claim(c.stream.size());
             std::memcpy(builder->base() + tile.OFFSET, c.stream.data(), c.stream.size());
             tile.SIZE = static_cast<std::uint32_t>(c.stream.size() + c.stream_extra);
+            if (c.stream_offset) tile.OFFSET = *c.stream_offset;
         }
         const std::vector<b::CipherStreamOffsetEntry> tiles(c.stream_entries, tile);
         at.streams = builder->append(b::CipherStreamOffsetsCreateInfo{
@@ -383,6 +386,24 @@ void test_stream_size_disagreeing_with_its_lanes_is_refused() {
 
 void test_stream_with_no_lanes_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .stream = std::vector<BYTE>(1, 0)}), "declares 0 lanes"));
+}
+
+// R-10.20.24 (RTM Cipher_01): a cipher stream may not start inside the file
+// header, as a tile's stream may not, and as the census judges either one
+// that does to be dangling.
+void test_a_stream_starting_inside_the_file_header_is_refused() {
+    constexpr Offset INSIDE_THE_HEADER = 1;   // one byte past the file's start, inside every version's header
+    const auto f = slide({.codebook = true, .stream = one_lane(), .stream_offset = INSIDE_THE_HEADER});
+    IFE_CHECK(refused(f, "tile 0's cipher stream (OFFSET 1, SIZE 11) starts inside the file header"));
+    // The Parser refuses it too, as its tile() refuses a tile there, though a
+    // caller hands it bytes it has not validated.
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 7;
+    const ::Iris::Result lanes_read = parser.cipher_lanes(0, 0, lanes, count);
+    IFE_CHECK(lanes_read.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::BAD_TILE_ENTRY);
+    IFE_CHECK(lanes_read.message.find("starts inside the file header") != std::string::npos);
+    IFE_CHECK(count == 7);   // nothing written on a refusal
 }
 
 // RTM Cipher_01, Cipher_02
@@ -1003,6 +1024,7 @@ int main() {
     test_a_stream_format_no_version_defines_is_refused();
     test_stream_size_disagreeing_with_its_lanes_is_refused();
     test_stream_with_no_lanes_is_refused();
+    test_a_stream_starting_inside_the_file_header_is_refused();
     test_a_lane_shorter_than_a_coder_state_is_framed_and_left_to_its_decoder();
     test_a_lane_with_a_partial_refill_is_framed_and_left_to_its_decoder();
     test_a_codebook_whose_entry_0_is_not_zero_is_refused();

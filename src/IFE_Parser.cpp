@@ -12,6 +12,7 @@
 #include "IrisMemory.hpp"       // priv: Iris::Memory, for create_parser
 
 #include <algorithm>
+#include <concepts>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,11 +75,21 @@ std::span<const BYTE> span_at(const FileAccessInfo& info, Offset offset, Size si
 }
 
 // RTM Cipher_02
+/// A generated block handle as names() reads it: where it lies, whether it
+/// validates, and the check that failed when it does not.
+template <class Block>
+concept BlockHandle = requires(const Block& block) {
+    { block.__offset } -> std::convertible_to<Offset>;
+    static_cast<bool>(block);
+    { block.validate() } -> std::convertible_to<b::Status>;
+};
+
+// RTM Cipher_02
 /// Whether an optional slot on the cipher path names @p block: false for
 /// NULL_OFFSET, and CONFORMANCE naming @p what for a block that does not
 /// validate, so a damaged block is refused before any field of it is read.
 /// @p what becomes a string only where it is thrown.
-template <class Block>
+template <BlockHandle Block>
 bool names(const Block& block, std::string_view what) {
     if (block.__offset == k::NULL_OFFSET) return false;
     if (!block) refuse_block(std::string(what), block.__offset, block.validate());
@@ -256,6 +267,13 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
             count = 0;
             return;
         }
+        // A stream starts after the file header, as a tile's does (R-10.20.24),
+        // so header bytes are never handed out as lanes.
+        const Size header_end = versioned_root(m_info.file_ptr, m_info.file_size).extent();
+        if (offset < header_end)
+            throw Failure(FileError::BAD_TILE_ENTRY,
+                          "IFE Parser: " + what() + "'s cipher stream (OFFSET " + std::to_string(offset) +
+                              ") starts inside the file header, which ends at " + std::to_string(header_end));
         const std::span<const BYTE> stream = span_at(m_info, offset, entry.size_field().value_or(0),
                                                      what() + "'s cipher stream");
         // The room check precedes the slicing, so a refusal writes no output;
