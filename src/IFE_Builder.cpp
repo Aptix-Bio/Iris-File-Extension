@@ -8,6 +8,7 @@
 #include "IFE_Builder.hpp"
 #include "IFE_Parser.hpp"       // Parser_t, for Builder_t::query()
 #include "IFE_CipherStreams.hpp" // the lane rule, for append_cipher's streams
+#include "IFE_Failure.hpp"      // Failure, boundary: append_cipher's Result
 
 #include <algorithm>
 #include <cstddef>
@@ -60,7 +61,7 @@ Builder_t::Builder_t(const Iris::Memory& memory, const BuilderCreateInfo& info)
     // a page nobody committed (Iris::Memory::commit).
     m_memory.commit(0, b::FILE_HEADER::header_size);
     // On the caller's arena the head starts where the caller says, past bytes
-    // that are the caller's.
+    // that are the caller's (RTM Cipher_02: the cipher appended in place).
     if (info.memory) {
         if (info.head < b::FILE_HEADER::header_size || info.head > m_memory.capacity())
             throw std::invalid_argument("IFE Builder: a head at " + std::to_string(info.head) +
@@ -91,8 +92,10 @@ void Builder_t::ensure_open(const char* what) const
     for (;;)
     {
         // Overflow-safe: `current > cap` first, so `cap - current` cannot wrap.
+        // A Failure is a std::runtime_error, so the throwing Builder calls
+        // keep their type until R-9, and append_cipher's boundary its code.
         if (current > cap || bytes > cap - current)
-            throw std::runtime_error(
+            throw Failure(FileError::ARENA_EXHAUSTED,
                 "IFE Builder: arena capacity (" + std::to_string(cap) +
                 " bytes) exhausted at head " + std::to_string(current) +
                 " while claiming " + std::to_string(bytes) +
@@ -370,11 +373,53 @@ std::vector<b::TileOffsetEntry> Builder_t::tile_offsets() const
 
 namespace {
 
+// RTM Cipher_02
+/// Why @p lane cannot be one lane's run, as " is N bytes, ..." or " has initial
+/// state N, ...", or an empty string: the lane rule the validator applies.
+std::string lane_error(std::span<const BYTE> lane) {
+    namespace cs = cipher_streams;
+    if (const char* why = cs::lane_run_error(lane.size()))
+        return " is " + std::to_string(lane.size()) + " bytes, " + why;
+    const std::uint32_t state = load<std::uint32_t>(lane.data());
+    if (const char* why = cs::lane_state_error(state))
+        return " has initial state " + std::to_string(state) + ", " + why;
+    return {};
+}
+
+// RTM Cipher_02
+/// Why a codebook's tiles' lane runs cannot be framed as VQ index streams, or
+/// an empty string, with each tile's stream size written into @p stream_sizes
+/// (0 for a tile whose stream is omitted).
+std::string stream_sizes_error(const CipherCodebookInfo& book, std::vector<Size>& stream_sizes) {
+    namespace cs = cipher_streams;
+    stream_sizes.assign(book.tiles.size(), 0);
+    for (Size tile = 0; tile < book.tiles.size(); ++tile) {
+        const CipherTileLanes lanes = book.tiles[tile];
+        if (lanes.empty()) continue;   // omitted: NULL_TILE, every cell entry 0
+        if (lanes.size() > cs::MAX_LANES)
+            return "tile " + std::to_string(tile) + " has " + std::to_string(lanes.size()) + " lanes; LANES is a u8";
+        Size bytes = cs::LANES_BYTES + Size{cs::LENGTH_BYTES} * lanes.size();
+        for (Size l = 0; l < lanes.size(); ++l) {
+            const std::string why = lane_error(lanes[l]);
+            if (!why.empty()) return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + why;
+            bytes += lanes[l].size();
+        }
+        if (bytes > cs::MAX_STREAM_SIZE)
+            return "tile " + std::to_string(tile) + "'s stream of " + std::to_string(bytes) +
+                   " bytes is past SIZE's 24 bits";
+        stream_sizes[tile] = bytes;
+    }
+    return {};
+}
+
+// RTM Cipher_02
 /// Why one entry's input breaks the specification, or an empty string, with
 /// each tile's cipher stream size written into @p stream_sizes (0 for a tile
 /// whose stream is omitted). Checks what the input alone decides: the tile
 /// count of the entry's layers is checked by validate_file_structure, since a
-/// Builder over a slide already written has no tile table of its own.
+/// Builder over a slide already written has no tile table of its own. The
+/// codebook's values, its D under the contract and each row's frequencies are
+/// checked by the rules the validator applies (IFE_CipherStreams.hpp).
 std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& stream_sizes) {
     namespace cs = cipher_streams;
     if (entry.firstLayer > entry.lastLayer)
@@ -388,67 +433,40 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
     if (width == 0) return "codebook DTYPE " + std::to_string(static_cast<unsigned>(book->dtype)) + " is undefined";
     if (book->k < 2 || book->d < 1)
         return "a codebook of K " + std::to_string(book->k) + " and D " + std::to_string(book->d);
-    if (entry.contract == k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS &&
-        book->role == k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL &&
-        book->d != cs::RGB_CORRECTIONS_CELL_VALUES)
+    if (cs::codebook_breaks_contract(entry.contract, book->role, book->d))
         return "a codebook of D " + std::to_string(book->d) + " where its model's contract needs " +
                std::to_string(cs::RGB_CORRECTIONS_CELL_VALUES);
     const Size expected = Size{book->k} * book->d * width;
     if (book->values.size() != expected)
         return "the codebook holds " + std::to_string(book->values.size()) + " bytes where K x D needs " +
                std::to_string(expected);
-    if (std::string why = cs::codebook_values_error(book->dtype, book->scale, book->values.first(Size{book->d} * width));
-        !why.empty())
-        return why;
+    const std::string values = cs::codebook_values_error(book->dtype, book->scale,
+                                                         book->values.first(Size{book->d} * width));
+    if (!values.empty()) return values;
     const Size rows = book->frequencies.size() / book->k;
-    if (book->precision < 1 || book->precision > 16 || rows < 1 || rows > 0xFFFF ||
-        book->frequencies.size() % book->k != 0)
+    if (book->precision < cs::MIN_PRECISION || book->precision > cs::MAX_PRECISION || rows < 1 ||
+        rows > cs::MAX_ROWS || book->frequencies.size() % book->k != 0)
         return std::to_string(book->frequencies.size()) + " frequencies at PRECISION " +
                std::to_string(book->precision) + " are not whole rows of K " + std::to_string(book->k);
     for (Size r = 0; r < rows; ++r) {
-        std::uint64_t sum = 0;
-        for (Size s = 0; s < book->k; ++s) {
-            const std::uint16_t f = book->frequencies[r * book->k + s];
-            if (f == 0) return "frequencies of row " + std::to_string(r) + " give symbol " + std::to_string(s) + " 0";
-            sum += f;
-        }
-        if (sum != (std::uint64_t{1} << book->precision))
-            return "frequencies of row " + std::to_string(r) + " sum to " + std::to_string(sum);
+        const std::span<const std::uint16_t> row = book->frequencies.subspan(r * book->k, book->k);
+        const std::string why = cs::row_frequencies_error(book->precision, r, row.size(),
+                                                          [row](std::uint64_t s) { return row[s]; });
+        if (!why.empty()) return "the frequencies " + why;
     }
-    stream_sizes.assign(book->tiles.size(), 0);
-    for (Size tile = 0; tile < book->tiles.size(); ++tile) {
-        const CipherTileLanes lanes = book->tiles[tile];
-        if (lanes.empty()) continue;   // omitted: NULL_TILE, every cell entry 0
-        if (lanes.size() > cs::MAX_LANES)
-            return "tile " + std::to_string(tile) + " has " + std::to_string(lanes.size()) + " lanes; LANES is a u8";
-        Size bytes = 1 + Size{cs::LENGTH_BYTES} * lanes.size();
-        for (Size l = 0; l < lanes.size(); ++l) {
-            if (const char* why = cs::lane_run_error(lanes[l].size()))
-                return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + " is " +
-                       std::to_string(lanes[l].size()) + " bytes, " + why;
-            const std::uint32_t state = load<std::uint32_t>(lanes[l].data());
-            if (const char* why = cs::lane_state_error(state))
-                return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + " has initial state " +
-                       std::to_string(state) + ", " + why;
-            bytes += lanes[l].size();
-        }
-        if (bytes > 0xFFFFFF)
-            return "tile " + std::to_string(tile) + "'s stream of " + std::to_string(bytes) +
-                   " bytes is past SIZE's 24 bits";
-        stream_sizes[tile] = bytes;
-    }
-    return {};
+    return stream_sizes_error(*book, stream_sizes);
 }
 
+// RTM Cipher_02
 /// One tile's VQ index stream at @p out: LANES, each lane's length, then the
 /// runs (spec, Cipher Stream Offsets Array).
 void write_vq_stream(BYTE* out, CipherTileLanes lanes) {
     namespace cs = cipher_streams;
     *out = static_cast<BYTE>(lanes.size());
     for (Size l = 0; l < lanes.size(); ++l)
-        ::Iris::File::store<std::uint32_t>(out + 1 + Size{cs::LENGTH_BYTES} * l,
+        ::Iris::File::store<std::uint32_t>(out + cs::LANES_BYTES + Size{cs::LENGTH_BYTES} * l,
                                            static_cast<std::uint32_t>(lanes[l].size()));
-    out += 1 + Size{cs::LENGTH_BYTES} * lanes.size();
+    out += cs::LANES_BYTES + Size{cs::LENGTH_BYTES} * lanes.size();
     for (const auto lane : lanes) {
         std::memcpy(out, lane.data(), lane.size());
         out += lane.size();
@@ -460,9 +478,14 @@ void write_vq_stream(BYTE* out, CipherTileLanes lanes) {
 // RTM Cipher_02
 CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> infos)
 {
-    ensure_open("append_cipher");
+    // IFE's own failures, so Builder::append_cipher's boundary returns their
+    // codes: the first Builder call to return a Result (R-10.20.20; R-9 moves
+    // the rest, whose throws ensure_open and claim keep until then).
+    if (m_finalized.load(std::memory_order_acquire))
+        throw Failure(FileError::BUILDER_FINALIZED,
+                      "IFE Builder: append_cipher after finalize; the builder accepts no more writes");
     const auto refuse = [](const std::string& why) {
-        throw std::invalid_argument("IFE Builder: append_cipher: " + why);
+        throw Failure(FileError::CONFORMANCE, "IFE Builder: append_cipher: " + why);
     };
     // Every check of the input precedes the claim, so refused input takes no
     // space. One check follows it: whether the claimed run ends inside the u40
@@ -552,8 +575,9 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
     const Offset at = claim(total);
     // A cipher stream's OFFSET is u40: never `at + total > NULL_TILE`, which can wrap.
     if (at > k::NULL_TILE || k::NULL_TILE - at < total)
-        throw std::runtime_error("IFE Builder: append_cipher: a cipher at " + std::to_string(at) +
-                                 " lies past the 40-bit offset range of its streams");
+        throw Failure(FileError::VALUE_TOO_WIDE, "IFE Builder: append_cipher: a cipher of " + std::to_string(total) +
+                                                     " bytes claimed at " + std::to_string(at) +
+                                                     " ends past the 40-bit offset range of its streams");
 
     // The tiles' streams after the run, then every block in place, then the
     // entries naming them, then CIPHER.
@@ -610,6 +634,7 @@ Parser Builder_t::query() const
 
 void Builder_t::finalize(const BuilderFinalizeInfo& info)
 {
+    // RTM Cipher_02: the header and the length are the caller's on its arena.
     if (m_callers_arena)
         throw std::logic_error("IFE Builder: finalize on a Builder over the caller's arena; the file header "
                                "and the file's length are the caller's to write");
@@ -636,6 +661,7 @@ void Builder_t::finalize(const BuilderFinalizeInfo& info)
 void Builder_t::seal(::Iris::File::blocks::FileHeaderCreateInfo header)
 {
     ensure_open("seal");
+    // RTM Cipher_02: the header is the caller's on its arena.
     if (m_callers_arena)
         throw std::logic_error("IFE Builder: seal on a Builder over the caller's arena; the file header is the "
                                "caller's to write");
@@ -679,7 +705,7 @@ void Builder_t::seal(::Iris::File::blocks::FileHeaderCreateInfo header)
 
 Builder Builder::create(const BuilderCreateInfo& info)
 {
-    // The caller's arena: shared, never closed or truncated here.
+    // The caller's arena: shared, never closed or truncated here (RTM Cipher_02).
     if (info.memory) {
         if (!*info.memory)
             throw std::invalid_argument("IFE Builder: the caller's arena is not mapped");
@@ -718,8 +744,12 @@ Offset Builder::append_clinical(constants::ClinicalEncodings encoding, const BYT
     return get()->append_clinical(encoding, data, size);
 }
 std::vector<blocks::TileOffsetEntry> Builder::tile_offsets() const { return get()->tile_offsets(); }
-CipherRunPlacement Builder::append_cipher(std::span<const CipherEntryInfo> entries) const {
-    return get()->append_cipher(entries);
+// RTM Cipher_02
+Result Builder::append_cipher(std::span<const CipherEntryInfo> entries, CipherRunPlacement& placement) const noexcept {
+    return boundary("Builder::append_cipher", [this, entries, &placement] {
+        const CipherRunPlacement placed = get()->append_cipher(entries);
+        placement = placed;
+    });
 }
 std::vector<blocks::ImageEntry>      Builder::image_entries() const { return get()->image_entries(); }
 Parser                               Builder::query() const { return get()->query(); }

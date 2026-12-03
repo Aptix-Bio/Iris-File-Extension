@@ -38,6 +38,14 @@ inline Result failure(FileError code, std::string message,
     return Result::failure(Domain::IRIS_FILE_EXTENSION, code, std::move(message), where);
 }
 
+namespace blocks { struct Status; }
+
+/// A generated check's Status as a Result: success for OK, otherwise its
+/// FileError and a message naming the block, the field, the byte it sits at
+/// and the values found and expected. The one place a Status becomes text
+/// (IFE_Runtime.cpp).
+Result to_result(const blocks::Status& status) noexcept;
+
 /// A failure thrown inside the module. Derived from std::runtime_error so its
 /// message is copied without allocating, as an exception's must be.
 class Failure : public std::runtime_error {

@@ -39,6 +39,7 @@ remainder duplicates SpecError paths the model already raises.
 from __future__ import annotations
 
 import re
+from collections import deque
 from typing import Any, Iterator
 
 from .model.layout import (
@@ -143,6 +144,52 @@ _DATE = re.compile(r"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?\b")
 _PROSE_KEYS = frozenset({"description", "reason", "requirement", "errata", "specified_by"})
 
 
+# RTM Doc_02
+def _change_problems(label: Any, number: int, change: Any, anchors: set[str] | None) -> list[str]:
+    """What is wrong with one change of a revision: its text, and the sections it modifies.
+
+    `anchors` is None when the narrative was not supplied, and then a named
+    section is not checked against it.
+    """
+    text = change.get("text") if isinstance(change, dict) else None
+    sections = change.get("sections") if isinstance(change, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return [f"revision {label!r} change {number} is {change!r}; a change is an object "
+                "with its text and the sections it modifies"]
+    if not isinstance(sections, list) or not sections or \
+            not all(isinstance(s, str) and s for s in sections):
+        return [f"revision {label!r} change {number} names no section it modifies; list "
+                "the anchors of the sections a reader should read"]
+    if anchors is None:
+        return []
+    return [f"revision {label!r} change {number} names section {section!r}, "
+            "which the specification narrative does not anchor"
+            for section in sections if section not in anchors]
+
+
+# RTM Doc_03
+def _json_prose(name: str, document: Any) -> Iterator[tuple[str, str]]:
+    """Each string the published document renders as prose, with its path.
+
+    The documents nest blocks, version groups, fields and members to no fixed
+    depth, so the walk is a FIFO queue, breadth first: the pending nodes are
+    data, and a deep document cannot exhaust the call stack.
+    """
+    pending: deque[tuple[str, Any]] = deque([(name, document)])
+    while pending:
+        path, value = pending.popleft()
+        if isinstance(value, list):
+            pending.extend((f"{path}[{i}]", child) for i, child in enumerate(value))
+            continue
+        if not isinstance(value, dict):
+            continue
+        for key, child in value.items():
+            if isinstance(child, str) and key in _PROSE_KEYS:
+                yield f"{path}.{key}", child
+            elif isinstance(child, (dict, list)):
+                pending.append((f"{path}.{key}", child))
+
+
 # RTM Doc_03
 def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
                 header_doc: dict[str, Any], narrative: str | None) -> list[str]:
@@ -172,20 +219,9 @@ def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
             if isinstance(change, dict) and isinstance(change.get("text"), str):
                 note(f"revision {label!r} change {number}", change["text"])
 
-    # The JSON prose, walked with an explicit stack: the documents nest blocks,
-    # version groups, fields and members to no fixed depth.
     for name, document in (("ife_fields.json", fields_doc), ("ife_constants.json", constants_doc)):
-        pending: list[tuple[str, Any]] = [(name, document)]
-        while pending:
-            path, value = pending.pop()
-            if isinstance(value, dict):
-                for key, child in value.items():
-                    if isinstance(child, str) and key in _PROSE_KEYS:
-                        note(f"{path}.{key}", child)
-                    elif isinstance(child, (dict, list)):
-                        pending.append((f"{path}.{key}", child))
-            elif isinstance(value, list):
-                pending.extend((f"{path}[{i}]", child) for i, child in enumerate(value))
+        for where, text in _json_prose(name, document):
+            note(where, text)
 
     for number, line in enumerate((narrative or "").splitlines(), 1):
         if not line.lstrip().startswith("//"):
@@ -722,21 +758,7 @@ def validate(
             changes = []
         anchors_here = _narrative_anchors(narrative)
         for number, change in enumerate(changes, 1):
-            text = change.get("text") if isinstance(change, dict) else None
-            sections = change.get("sections") if isinstance(change, dict) else None
-            if not isinstance(text, str) or not text.strip():
-                problems.append(f"revision {label!r} change {number} is {change!r}; a change is an object "
-                                "with its text and the sections it modifies")
-                continue
-            if not isinstance(sections, list) or not sections or \
-                    not all(isinstance(s, str) and s for s in sections):
-                problems.append(f"revision {label!r} change {number} names no section it modifies; list "
-                                "the anchors of the sections a reader should read")
-                continue
-            for section in sections:
-                if anchors_here is not None and section not in anchors_here:
-                    problems.append(f"revision {label!r} change {number} names section {section!r}, "
-                                    "which the specification narrative does not anchor")
+            problems.extend(_change_problems(label, number, change, anchors_here))
         if entry.get("status") == "ratified" and not entry.get("date"):
             problems.append(
                 f"revision {label!r} is marked ratified but states no date; a ratified "

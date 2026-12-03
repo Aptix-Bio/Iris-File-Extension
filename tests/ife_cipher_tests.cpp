@@ -81,6 +81,9 @@ struct Blocks {
     Offset model = k::NULL_OFFSET, codebook = k::NULL_OFFSET, tables = k::NULL_OFFSET, streams = k::NULL_OFFSET;
 };
 
+/// A STREAM value no version of the specification defines.
+constexpr k::CipherStreams UNDEFINED_STREAM = static_cast<k::CipherStreams>(7);
+
 /// The parts a rule test composes by hand, through the block tier, so a test
 /// can break any one. The defaults are level 2: one entry with a model alone.
 struct Cipher {
@@ -101,7 +104,7 @@ struct Cipher {
     std::vector<std::vector<std::uint16_t>> more_rows;
     Size tables_extra = 0;   ///< bytes past the rows, which COUNT must not carry
     int  rows_extra   = 0;   ///< added to ROWS past the rows written
-    std::uint16_t stream_format = 1;   ///< the stream offsets' STREAM; 1 is CIPHER_STREAM_VQ_INDICES
+    k::CipherStreams stream_format = k::CipherStreams::CIPHER_STREAM_VQ_INDICES;   ///< the stream offsets' STREAM
     BYTE entry0 = 0;   ///< entry 0's first byte, which the specification requires to be 0
     k::CodebookDtypes dtype = k::CodebookDtypes::CODEBOOK_INT8;   ///< the codebook's DTYPE
     float scale = 1.0f / 32.0f;   ///< the codebook's SCALE, 1.0 for any DTYPE but CODEBOOK_INT8
@@ -148,7 +151,7 @@ Offset compose(const Builder& builder, const Cipher& c) {
         }
         const std::vector<b::CipherStreamOffsetEntry> tiles(c.stream_entries, tile);
         at.streams = builder->append(b::CipherStreamOffsetsCreateInfo{
-            .STREAM = static_cast<k::CipherStreams>(c.stream_format), .entries = tiles});
+            .STREAM = c.stream_format, .entries = tiles});
     }
     std::vector<b::CipherEntry> entries = {{.FIRST_LAYER = 0, .LAST_LAYER = 0,
                                             .ONNX_MODEL_OFFSET = at.model, .CODEBOOK_OFFSET = at.codebook,
@@ -363,7 +366,7 @@ void test_stream_offsets_count_other_than_the_entrys_tiles_is_refused() {
 void test_a_stream_format_no_version_defines_is_refused() {
     // A reader could not slice such streams, so a file of a version this
     // build implements may not name one (spec: ife-cipher-stream-offsets).
-    IFE_CHECK(refused(slide({.codebook = true, .stream_format = 7}), "name stream format 7"));
+    IFE_CHECK(refused(slide({.codebook = true, .stream_format = UNDEFINED_STREAM}), "name stream format 7"));
 }
 
 void test_stream_size_disagreeing_with_its_lanes_is_refused() {
@@ -456,7 +459,8 @@ Appended appended(const char* name, std::span<const ::Iris::File::CipherEntryInf
     ::Iris::File::CipherRunPlacement placed{};
     {
         const Builder builder = Builder::create({.memory = &memory, .head = slide_bytes.size()});
-        placed = builder.append_cipher(entries);
+        const ::Iris::Result appended_cipher = builder.append_cipher(entries, placed);
+        IFE_CHECK(appended_cipher.succeeded());
     }
     BYTE* base = memory.base();
     ::Iris::File::store<std::uint64_t>(base + b::FILE_HEADER::offset::FILE_SIZE, placed.at + placed.total);
@@ -499,12 +503,16 @@ void test_a_builder_on_a_callers_memory_leaves_the_header_to_it() {
         const Builder builder = Builder::create({.memory = &memory, .head = slide_bytes.size()});
         IFE_CHECK(builder.head() == slide_bytes.size());
         // The bytes before the head are the caller's, header included.
-        IFE_CHECK(throws<std::logic_error>([&] { builder.finalize({}); }));
-        IFE_CHECK(throws<std::logic_error>([&] { builder->seal(b::FileHeaderCreateInfo{}); }));
+        IFE_CHECK(throws<std::logic_error>([&builder] { builder.finalize({}); }));
+        IFE_CHECK(throws<std::logic_error>([&builder] { builder->seal(b::FileHeaderCreateInfo{}); }));
         // A head inside the header, or past the memory, is refused.
-        IFE_CHECK(throws<std::invalid_argument>([&] { Builder::create({.memory = &memory, .head = 0}); }));
-        IFE_CHECK(throws<std::invalid_argument>([&] {
+        IFE_CHECK(throws<std::invalid_argument>([&memory] { Builder::create({.memory = &memory, .head = 0}); }));
+        IFE_CHECK(throws<std::invalid_argument>([&memory] {
             Builder::create({.memory = &memory, .head = memory.capacity() + 1}); }));
+        // A caller's arena that is not mapped.
+        const ::Iris::Memory unmapped;
+        IFE_CHECK(throws<std::invalid_argument>([&unmapped, &slide_bytes] {
+            Builder::create({.memory = &unmapped, .head = slide_bytes.size()}); }));
         memory.close();
     }
     // After the unmap, as in appended(), since Windows refuses to resize a mapped file.
@@ -513,20 +521,42 @@ void test_a_builder_on_a_callers_memory_leaves_the_header_to_it() {
     std::filesystem::remove(path);
 }
 
+// R-10.20.20 (RTM Cipher_02): append_cipher is the Builder's first call to
+// return a Result, IFE's code and the offending value, rather than throw.
+static_assert(noexcept(std::declval<const Builder&>().append_cipher(
+                  std::span<const ::Iris::File::CipherEntryInfo>{},
+                  std::declval<::Iris::File::CipherRunPlacement&>())),
+              "Builder::append_cipher is a public boundary: noexcept, returning a Result");
+
+void test_append_cipher_returns_the_failure_with_its_code() {
+    using ::Iris::File::FileError;
+    const std::vector<::Iris::File::CipherEntryInfo> entries = {{.model = ONNX}};
+    // After finalize, BUILDER_FINALIZED, and the placement left as it was.
+    const Builder sealed = pyramid_builder({1});
+    (void)finished(sealed, {1}, k::NULL_OFFSET);
+    ::Iris::File::CipherRunPlacement placed{.at = 7};
+    const ::Iris::Result late = sealed.append_cipher(entries, placed);
+    IFE_CHECK(late.code_as<FileError>() == FileError::BUILDER_FINALIZED &&
+              late.message.find("after finalize") != std::string::npos && placed.at == 7);
+    // A model larger than the arena, ARENA_EXHAUSTED, naming the claim.
+    const Builder small = Builder::create({.capacity = Size{1} << 16, .tile_frames = false});
+    const std::vector<BYTE> large(Size{1} << 20, 0xCD);
+    const std::vector<::Iris::File::CipherEntryInfo> too_large = {{.model = large}};
+    const ::Iris::Result full = small.append_cipher(too_large, placed);
+    IFE_CHECK(full.code_as<FileError>() == FileError::ARENA_EXHAUSTED &&
+              full.message.find("exhausted") != std::string::npos && placed.at == 7);
+}
+
 void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     const Builder builder = pyramid_builder({2});
-    const auto refused_by = [&](const std::vector<::Iris::File::CipherEntryInfo>& entries, const char* why) {
+    const auto refused_by = [&builder](const std::vector<::Iris::File::CipherEntryInfo>& entries, const char* why) {
         const Offset head = builder.head();
-        try {
-            builder.append_cipher(entries);
-        } catch (const std::invalid_argument& error) {
-            const bool named = std::string(error.what()).find(why) != std::string::npos;
-            if (!named) std::fprintf(stderr, "  append_cipher: %s\n", error.what());
-            return named && builder.head() == head;   // nothing claimed
-        } catch (...) {
-            return false;
-        }
-        return false;
+        ::Iris::File::CipherRunPlacement placed{.at = 7};
+        const ::Iris::Result result = builder.append_cipher(entries, placed);
+        const bool named = result.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::CONFORMANCE &&
+                           result.message.find(why) != std::string::npos;
+        if (!named) std::fprintf(stderr, "  append_cipher: %s\n", result.message.c_str());
+        return named && builder.head() == head && placed.at == 7;   // nothing claimed, nothing written
     };
     const std::vector<::Iris::File::CipherTileLanes> tiles = {LANES, {}};
     IFE_CHECK(refused_by({}, "no entries"));
@@ -567,6 +597,28 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     const std::vector<::Iris::File::CipherTileLanes> low_tiles = {low_lanes, {}};
     book = codebook_info(low_tiles);
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "tile 0 lane 0 has initial state 65535, below 2^16"));
+    // A DTYPE no version defines.
+    book = codebook_info(tiles);
+    book.dtype = k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED;
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "codebook DTYPE 0 is undefined"));
+    // More lanes than LANES, a u8, can count.
+    constexpr std::size_t LANES_PAST_A_U8 = 256;
+    const std::vector<BYTE> lane = lane_run(0);
+    const std::vector<std::span<const BYTE>> many_lanes(LANES_PAST_A_U8, lane);
+    const std::vector<::Iris::File::CipherTileLanes> many_tiles = {many_lanes, {}};
+    book = codebook_info(many_tiles);
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "tile 0 has 256 lanes; LANES is a u8"));
+    // A stream longer than its entry's SIZE, a u24, can hold.
+    constexpr std::size_t REFILLS_PAST_A_U24 = 0xFFFFFF / 2;   // 2 bytes a refill, past SIZE's 24 bits with the framing
+    const std::vector<BYTE> long_lane = lane_run(REFILLS_PAST_A_U24);
+    const std::vector<std::span<const BYTE>> long_lanes = {long_lane};
+    const std::vector<::Iris::File::CipherTileLanes> long_tiles = {long_lanes, {}};
+    book = codebook_info(long_tiles);
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "past SIZE's 24 bits"));
+    // Two entries serving one layer.
+    IFE_CHECK(refused_by({{.firstLayer = 0, .lastLayer = 0, .model = ONNX},
+                          {.firstLayer = 0, .lastLayer = 0, .model = ONNX}},
+                         "entries[1]: serves layer 0, which entries[0] also serves"));
 }
 
 void test_the_parser_hands_out_each_lane() {
@@ -665,7 +717,7 @@ void test_the_parser_reads_the_entry_serving_a_layer() {
                   entry->codebook->dtype == k::CodebookDtypes::CODEBOOK_INT8 &&
                   entry->codebook->scale == 1.0f / 32.0f && same_bytes(entry->codebook->values, VALUES));
         IFE_CHECK(entry->entropyTables.has_value() && entry->entropyTables->precision == book.precision &&
-                  entry->entropyTables->rows.size() == 1 && holds(entry->entropyTables->rows[0], FREQUENCIES));
+                  entry->entropyTables->rowCount == 1 && holds(entry->entropyTables->row(0), FREQUENCIES));
         IFE_CHECK(entry->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
     }
     parser = {};
@@ -693,11 +745,17 @@ void test_the_parser_reads_each_row_at_its_own_length() {
     const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
     std::optional<::Iris::File::CipherEntryView> entry;
     IFE_CHECK(parser.cipher_entry(0, entry).succeeded());
-    IFE_CHECK(entry && entry->entropyTables && entry->entropyTables->rows.size() == 3);
-    if (entry && entry->entropyTables && entry->entropyTables->rows.size() == 3) {
-        IFE_CHECK(holds(entry->entropyTables->rows[0], {0x8000, 0x8000}));
-        IFE_CHECK(holds(entry->entropyTables->rows[1], row1));
-        IFE_CHECK(holds(entry->entropyTables->rows[2], row2));
+    IFE_CHECK(entry && entry->entropyTables && entry->entropyTables->rowCount == 3);
+    if (entry && entry->entropyTables && entry->entropyTables->rowCount == 3) {
+        const auto& tables = *entry->entropyTables;
+        IFE_CHECK(holds(tables.row(0), {0x8000, 0x8000}));
+        IFE_CHECK(holds(tables.row(1), row1));
+        IFE_CHECK(holds(tables.row(2), row2));
+        // Each row's own length, and each frequency, read in place.
+        IFE_CHECK(tables.symbols(1) == row1.size() && tables.symbols(2) == row2.size());
+        IFE_CHECK(tables.frequency(2, 0) == row2[0] && tables.frequency(2, 4) == row2[4]);
+        // Past the rows, or past a row's symbols, nothing.
+        IFE_CHECK(tables.row(3).empty() && tables.symbols(3) == 0 && tables.frequency(2, 5) == 0);
     }
 }
 
@@ -727,7 +785,20 @@ void test_a_slide_without_a_cipher_has_no_entry() {
 void test_a_newer_files_stream_format_is_left_to_its_decoder() {
     // Refused at 1.1 (test_a_stream_format_no_version_defines_is_refused); a
     // newer version may define format 7, so its file validates.
-    IFE_CHECK(validates(stamped(slide({.codebook = true, .stream_format = 7}), 1, 2)));
+    IFE_CHECK(validates(stamped(slide({.codebook = true, .stream_format = UNDEFINED_STREAM}), 1, 2)));
+}
+
+void test_lanes_of_a_stream_format_this_build_cannot_slice_are_refused_naming_it() {
+    // The newer file above validates, but its format-7 streams have no lanes
+    // this build can slice: refused, naming the STREAM value it found.
+    const auto f = stamped(slide({.codebook = true, .stream_format = UNDEFINED_STREAM}), 1, 2);
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 9;
+    const auto read = parser.cipher_lanes(0, 0, lanes, count);
+    IFE_CHECK(read.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::CONFORMANCE &&
+              read.message.find("STREAM 7") != std::string::npos);
+    IFE_CHECK(count == 9);   // written only on success
 }
 
 void test_a_1_0_cipher_is_reserved_and_names_no_entry() {
@@ -795,6 +866,7 @@ int main() {
     test_a_model_alone_appends_with_no_streams();
     test_a_builder_on_a_callers_memory_leaves_the_header_to_it();
     test_append_cipher_refuses_malformed_input_and_claims_nothing();
+    test_append_cipher_returns_the_failure_with_its_code();
     test_the_parser_hands_out_each_lane();
     test_two_entries_each_serve_their_own_layers();
     test_a_slide_without_a_cipher_has_no_lanes();
@@ -805,6 +877,7 @@ int main() {
     test_a_slide_without_a_cipher_has_no_entry();
     test_a_codebook_breaking_its_layout_is_not_read();
     test_a_newer_files_stream_format_is_left_to_its_decoder();
+    test_lanes_of_a_stream_format_this_build_cannot_slice_are_refused_naming_it();
     test_a_1_0_cipher_is_reserved_and_names_no_entry();
     if (g_failures == 0) std::printf("ife_cipher_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;

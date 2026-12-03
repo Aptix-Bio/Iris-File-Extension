@@ -62,6 +62,17 @@ std::span<const BYTE> span_at(const FileAccessInfo& info, Offset offset, Size si
     return {info.file_ptr + offset, static_cast<std::size_t>(size)};
 }
 
+// RTM Cipher_02
+/// CONFORMANCE for a block on the cipher path that does not validate, naming
+/// @p what, the block's offset and the check that failed with the values it
+/// found and expected (to_result's wording).
+[[noreturn]] void refuse_block(const std::string& what, Offset at, const b::Status& status,
+                               Location where = Location::here()) {
+    throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + " at " + std::to_string(at) +
+                                              " does not validate: " + to_result(status).message, where);
+}
+
+// RTM Cipher_02
 /// The cipher entry serving @p layer, or std::nullopt when the slide has no
 /// cipher or no entry serves the layer; the first that serves it answers, as
 /// the validator lets only one. CIPHER and its entries are optional slots:
@@ -73,12 +84,10 @@ std::optional<b::CIPHER_ENTRIES::CIPHER_ENTRY> serving_entry(const FileAccessInf
     const b::FILE_HEADER header = versioned_root(info.file_ptr, info.file_size);
     const b::CIPHER      cipher = header.tile_table_offset().cipher_offset();
     if (cipher.__offset == k::NULL_OFFSET) return std::nullopt;
-    if (!cipher)
-        throw Failure(FileError::CONFORMANCE, "IFE Parser: the codec cipher at " +
-                                                  std::to_string(cipher.__offset) + " does not validate");
+    if (!cipher) refuse_block("the codec cipher", cipher.__offset, cipher.validate());
     const b::CIPHER_ENTRIES entries = cipher.entries_offset();
     if (entries.__offset == k::NULL_OFFSET) return std::nullopt;   // a 1.0 cipher: reserved, no entries
-    if (!entries) throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher entries array does not validate");
+    if (!entries) refuse_block("the cipher entries array", entries.__offset, entries.validate());
     for (uint32_t i = 0; i < entries.count(); ++i) {
         const auto e = entries.entry(i);
         if (layer >= e.first_layer().value_or(0) && layer <= e.last_layer().value_or(0)) return e;
@@ -86,14 +95,13 @@ std::optional<b::CIPHER_ENTRIES::CIPHER_ENTRY> serving_entry(const FileAccessInf
     return std::nullopt;
 }
 
+// RTM Cipher_02
 /// Whether an entry's slot names @p block: false for NULL_OFFSET, and
 /// CONFORMANCE, naming the slot, for a block that does not validate.
 template <class Block>
 bool names(const Block& block, const std::string& entry, const char* slot) {
     if (block.__offset == k::NULL_OFFSET) return false;
-    if (!block)
-        throw Failure(FileError::CONFORMANCE, "IFE Parser: " + entry + "'s " + slot + " at " +
-                                                  std::to_string(block.__offset) + " does not validate");
+    if (!block) refuse_block(entry + "'s " + slot, block.__offset, block.validate());
     return true;
 }
 
@@ -102,6 +110,39 @@ std::span<const BYTE> span_of(const ByteSpan& run) {
 }
 
 }  // namespace
+
+// =====================================================================
+// CipherEntryView::EntropyTables — the row lens
+// =====================================================================
+
+// RTM Cipher_02
+uint32_t CipherEntryView::EntropyTables::symbols(uint16_t r) const noexcept
+{
+    const std::size_t at = std::size_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * r;
+    if (r >= rowCount || payload.size() < at + cipher_streams::TABLE_SYMBOL_COUNT_BYTES) return 0;
+    return load<std::uint32_t>(payload.data() + at);
+}
+
+// RTM Cipher_02
+std::span<const BYTE> CipherEntryView::EntropyTables::row(uint16_t r) const noexcept
+{
+    if (r >= rowCount) return {};
+    // Row r follows every earlier row's frequencies, after the counts.
+    std::size_t at = std::size_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * rowCount;
+    for (uint16_t before = 0; before < r; ++before)
+        at += std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * symbols(before);
+    const std::size_t bytes = std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * symbols(r);
+    if (at > payload.size() || payload.size() - at < bytes) return {};
+    return payload.subspan(at, bytes);
+}
+
+// RTM Cipher_02
+uint16_t CipherEntryView::EntropyTables::frequency(uint16_t r, uint32_t s) const noexcept
+{
+    const std::span<const BYTE> frequencies = row(r);
+    if (s >= frequencies.size() / cipher_streams::TABLE_FREQUENCY_BYTES) return 0;
+    return load<std::uint16_t>(frequencies.data() + std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * s);
+}
 
 // =====================================================================
 // Parser_t — the body
@@ -137,7 +178,7 @@ Result Parser_t::tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stre
 Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
                               uint8_t& count) const noexcept
 {
-    return boundary("Parser::cipher_lanes", [&] {
+    return boundary("Parser::cipher_lanes", [this, layer, tile, lanes, &count] {
         const Abstraction::File& file = lifted(*this);
         entry_at(file, layer, tile);   // NO_SUCH_TILE for a grid position the slide does not have
         const std::string what = "layer " + std::to_string(layer) + ", tile " + std::to_string(tile);
@@ -154,12 +195,14 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
             count = 0;
             return;
         }
-        if (const b::Status s = streams.validate(); !s)
-            throw Failure(FileError::CONFORMANCE, "IFE Parser: the cipher stream offsets at " +
-                                                      std::to_string(streams.__offset) + " do not validate");
-        if (streams.stream() != k::CipherStreams::CIPHER_STREAM_VQ_INDICES)
-            throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream is not a VQ "
-                                                      "index stream, so it has no lanes to slice");
+        const b::Status valid = streams.validate();
+        if (!valid) refuse_block("the cipher stream offsets", streams.__offset, valid);
+        const k::CipherStreams format = streams.stream().value_or(k::CipherStreams::CIPHER_STREAM_UNDEFINED);
+        if (format != k::CipherStreams::CIPHER_STREAM_VQ_INDICES)
+            throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream offsets at " +
+                                                      std::to_string(streams.__offset) + " name STREAM " +
+                                                      std::to_string(static_cast<unsigned>(format)) +
+                                                      ", not a VQ index stream, so it has no lanes to slice");
         if (index >= streams.count())
             throw Failure(FileError::BAD_TILE_ENTRY, "IFE Parser: the cipher stream offsets hold " +
                                                          std::to_string(streams.count()) + " entries, none for " + what);
@@ -176,8 +219,9 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
             throw Failure(FileError::OUTPUT_TOO_SMALL, "IFE Parser: " + what + "'s cipher stream holds " +
                                                            std::to_string(stream[0]) + " lanes, more than the " +
                                                            std::to_string(lanes.size()) + " the caller made room for");
-        uint8_t sliced = 0;
-        if (const std::string why = cipher_streams::slice_vq_lanes(stream, lanes, sliced); !why.empty())
+        uint8_t           sliced = 0;
+        const std::string why    = cipher_streams::slice_vq_lanes(stream, lanes, sliced);
+        if (!why.empty())
             throw Failure(FileError::CONFORMANCE, "IFE Parser: " + what + "'s cipher stream " + why);
         count = sliced;
     });
@@ -186,7 +230,7 @@ Result Parser_t::cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span
 // RTM Cipher_02 (R-10.20.16)
 Result Parser_t::cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept
 {
-    return boundary("Parser::cipher_entry", [&] {
+    return boundary("Parser::cipher_entry", [this, layer, &entry] {
         require_layer(lifted(*this), layer);
         const auto served = serving_entry(m_info, layer);
         if (!served) {   // no cipher, or no entry serves this layer
@@ -215,11 +259,11 @@ Result Parser_t::cipher_entry(uint32_t layer, std::optional<CipherEntryView>& en
         }
         if (const b::CIPHER_ENTROPY_TABLES tables = served->entropy_tables_offset();
             names(tables, name, "entropy tables")) {
-            CipherEntryView::EntropyTables read{.precision = tables.precision().value_or(0),
-                                                .rows      = std::vector<std::span<const BYTE>>(tables.rows().value_or(0))};
-            const std::string why = cipher_streams::entropy_tables_error(tables, name, read.rows);
+            const std::string why = cipher_streams::entropy_tables_error(tables, name, {});
             if (!why.empty()) throw Failure(FileError::CONFORMANCE, "IFE Parser: " + why);
-            view.entropyTables = std::move(read);
+            view.entropyTables = CipherEntryView::EntropyTables{.precision = tables.precision().value_or(0),
+                                                                .rowCount  = tables.rows().value_or(0),
+                                                                .payload   = span_of(tables.bytes())};
         }
         if (const b::CIPHER_STREAM_OFFSETS streams = served->stream_offsets_offset();
             names(streams, name, "stream offsets"))

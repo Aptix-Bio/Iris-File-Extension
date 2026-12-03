@@ -9,7 +9,7 @@
 # resolves `include::` itself, which is why the source is AsciiDoc rather than
 # Markdown with a bespoke anchor syntax.
 #
-# Needs Python 3, Ruby 3.2 or later with its Bundler, and Node.js 18 or later
+# Needs Python 3, Ruby 3.2 or later with its Bundler, and Node.js 20 or later
 # with npm; the first run fetches the pinned gems and MathJax over the network.
 #
 # Usage: spec/build_document.sh [output-dir] [docs-dir]
@@ -41,7 +41,7 @@ command -v bundle >/dev/null || {
     exit 1
 }
 command -v npm >/dev/null || {
-    echo "npm not found: the PDF's equations need Node.js 18 or later." >&2
+    echo "npm not found: the PDF's equations need Node.js 20 or later." >&2
     echo "  macOS: brew install node     other: https://nodejs.org/en/download" >&2
     exit 1
 }
