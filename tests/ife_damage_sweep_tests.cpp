@@ -143,7 +143,8 @@ void check_parser(const std::vector<BYTE>& f, bool valid) {
             if (entry->model) IFE_CHECK(inside(entry->model->bytes, f));
             if (entry->codebook) IFE_CHECK(inside(entry->codebook->values, f));
             if (entry->entropyTables)
-                for (const std::span<const BYTE> row : entry->entropyTables->rows) IFE_CHECK(inside(row, f));
+                for (std::uint16_t r = 0; r < entry->entropyTables->rowCount; ++r)
+                    IFE_CHECK(inside(entry->entropyTables->row(r), f));
         } else if (read.failed() && valid) {
             std::fprintf(stderr, "FAIL: the file validated, then layer %u's cipher entry was refused: %s\n",
                          l, read.message.c_str());

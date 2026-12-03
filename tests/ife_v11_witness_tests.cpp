@@ -135,12 +135,12 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
         IFE_CHECK(view->codebook->k == c.k && view->codebook->d == c.d && view->codebook->scale == c.scale &&
                   view->codebook->values.data() == book.bytes().data &&
                   view->codebook->values.size() == std::size_t{c.k} * c.d);
-        IFE_CHECK(view->entropyTables->precision == c.precision && view->entropyTables->rows.size() == c.rows.size());
-        for (std::size_t r = 0; r < c.rows.size() && r < view->entropyTables->rows.size(); ++r) {
-            const std::span<const BYTE> row = view->entropyTables->rows[r];
-            IFE_CHECK(row.size() == 2 * c.rows[r].size());
-            for (std::size_t s = 0; s < c.rows[r].size() && 2 * s < row.size(); ++s)
-                IFE_CHECK(::Iris::File::load<std::uint16_t>(row.data() + 2 * s) == c.rows[r][s]);
+        const auto& tables = *view->entropyTables;
+        IFE_CHECK(tables.precision == c.precision && tables.rowCount == c.rows.size());
+        // Each row read in place, through the view's accessors, at its own length.
+        for (std::uint16_t r = 0; r < c.rows.size() && r < tables.rowCount; ++r) {
+            IFE_CHECK(tables.symbols(r) == c.rows[r].size() && tables.row(r).size() == 2 * c.rows[r].size());
+            for (std::uint32_t s = 0; s < c.rows[r].size(); ++s) IFE_CHECK(tables.frequency(r, s) == c.rows[r][s]);
         }
         IFE_CHECK(view->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
     }

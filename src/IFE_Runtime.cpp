@@ -36,9 +36,8 @@ namespace Iris::File {
 namespace k  = ::Iris::File::constants;
 namespace b  = ::Iris::File::blocks;
 
-namespace {
-
-/// The single place a generated Status becomes an Iris::Result.
+/// The single place a generated Status becomes an Iris::Result (declared in
+/// IFE_Failure.hpp, so the Parser's refusals name the failed check too).
 ///
 /// Every std::string in this layer is built here. Generated validators report
 /// a code plus operands and never format anything (they are noexcept and
@@ -103,6 +102,8 @@ Result to_result(const b::Status& __status) noexcept try {
     // noexcept, and the only thing above that can throw is the string building.
     return failure(FileError::OUT_OF_MEMORY, "validation failed (out of memory formatting the diagnostic)");
 }
+
+namespace {
 
 /// Throw a generated check's failure from where the read path met it, with
 /// the FileError to_result gives it, so the boundary returns that code.
@@ -510,6 +511,54 @@ std::string stream_offsets_error(const b::CIPHER_STREAM_OFFSETS& streams, std::u
     return {};
 }
 
+// A block may fill a slot in several entries (D36), so cipher_error checks each
+// block's own layout once: a file of many entries naming one large block then
+// costs that block once, where checking it again for each entry would cost the
+// entries times the block. Each helper below checks its block unless @p sound
+// already holds it, and adds it once it is sound.
+
+// RTM Cipher_01
+/// codebook_error, once for each codebook.
+std::string codebook_error_once(const b::CIPHER_CODEBOOK& book, const std::string& name,
+                                std::unordered_set<Offset>& sound) {
+    if (sound.contains(book.__offset)) return {};
+    std::string why = cipher_streams::codebook_error(book, name);
+    if (why.empty()) sound.insert(book.__offset);
+    return why;
+}
+
+// RTM Cipher_01
+/// entropy_tables_error, once for each tables block; @p row0_symbols is written
+/// with row 0's symbol count, which @p sound keeps against the block.
+std::string entropy_tables_error_once(const b::CIPHER_ENTROPY_TABLES& tables, const std::string& name,
+                                      std::unordered_map<Offset, std::uint64_t>& sound,
+                                      std::uint64_t& row0_symbols) {
+    const auto known = sound.find(tables.__offset);
+    if (known != sound.end()) {
+        row0_symbols = known->second;
+        return {};
+    }
+    std::array<std::span<const BYTE>, 1> row0{};
+    std::string why = cipher_streams::entropy_tables_error(tables, name, row0);
+    if (!why.empty()) return why;
+    row0_symbols = row0[0].size() / cipher_streams::TABLE_FREQUENCY_BYTES;
+    sound.emplace(tables.__offset, row0_symbols);
+    return {};
+}
+
+// RTM Cipher_01
+/// stream_offsets_error, once for each stream offsets block and tile count:
+/// @p sound keeps the count a block was checked against, since two entries
+/// naming one block may serve different numbers of tiles.
+std::string stream_offsets_error_once(const b::CIPHER_STREAM_OFFSETS& streams, std::uint64_t tiles, Size file_size,
+                                      const std::string& name, std::unordered_map<Offset, std::uint64_t>& sound) {
+    const auto known = sound.find(streams.__offset);
+    if (known != sound.end() && known->second == tiles) return {};
+    std::string why = stream_offsets_error(streams, tiles, file_size, name);
+    if (why.empty()) sound[streams.__offset] = tiles;
+    return why;
+}
+
 // RTM Cipher_01
 /// Why the codec cipher's directory cannot be read, or an empty string (spec,
 /// Codec Cipher and the sections after it). Each entry serves a range of
@@ -540,10 +589,7 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32
     // stops at the first overlap, so the work is bounded by the layer count.
     constexpr std::uint32_t UNSERVED = std::numeric_limits<std::uint32_t>::max();
     std::vector<std::uint32_t> served_by(layers, UNSERVED);
-    // A block may fill a slot in several entries (D36), so each block's own
-    // layout is checked once: a file of many entries naming one large block
-    // then costs that block once, where checking it again for each entry would
-    // cost the entries times the block.
+    // Each block's own layout is checked once (the *_error_once helpers).
     std::unordered_set<Offset>                     sound_books;
     std::unordered_map<Offset, std::uint64_t>      sound_tables;    // -> row 0's symbols
     std::unordered_map<Offset, std::uint64_t>      sound_streams;   // -> the tile count checked
@@ -595,41 +641,24 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, std::uint32
         if (rgb && tile_length(table) % cipher_streams::RGB_CORRECTIONS_CELL_EDGE != 0)
             return name + "'s model contract divides tiles into cells of 4x4 pixels, and the tile length " +
                    std::to_string(tile_length(table)) + " is not a multiple of 4";
-        if (rgb && has_book && book.role() == k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL &&
-            book.d().value_or(0) != cipher_streams::RGB_CORRECTIONS_CELL_VALUES)
+        if (has_book &&
+            cipher_streams::codebook_breaks_contract(
+                model.contract().value_or(k::ModelContracts::MODEL_CONTRACT_UNDEFINED),
+                book.role().value_or(k::CodebookRoles::CODEBOOK_ROLE_UNDEFINED), book.d().value_or(0)))
             return name + "'s codebook has D " + std::to_string(book.d().value_or(0)) +
                    " where its model's contract needs " +
                    std::to_string(cipher_streams::RGB_CORRECTIONS_CELL_VALUES);
 
-        std::string   why;
+        std::string   why          = has_book ? codebook_error_once(book, name, sound_books) : std::string{};
         std::uint64_t row0_symbols = 0;
-        if (has_book && !sound_books.contains(book.__offset)) {
-            why = cipher_streams::codebook_error(book, name);
-            if (why.empty()) sound_books.insert(book.__offset);
-        }
-        if (why.empty() && has_tables) {
-            const auto known = sound_tables.find(tables.__offset);
-            if (known != sound_tables.end()) {
-                row0_symbols = known->second;
-            } else {
-                std::array<std::span<const BYTE>, 1> row0{};
-                why          = cipher_streams::entropy_tables_error(tables, name, row0);
-                row0_symbols = row0[0].size() / cipher_streams::TABLE_FREQUENCY_BYTES;
-                if (why.empty()) sound_tables.emplace(tables.__offset, row0_symbols);
-            }
-        }
+        if (why.empty() && has_tables) why = entropy_tables_error_once(tables, name, sound_tables, row0_symbols);
         // A VQ index stream's symbols are its codebook's entries, coded with row 0.
         if (why.empty() && vq && row0_symbols != book.k().value_or(0))
             why = name + "'s entropy tables' row 0 has " + std::to_string(row0_symbols) +
                   " symbols where its codebook has K " + std::to_string(book.k().value_or(0));
         const std::uint64_t tiles = base[std::size_t{last} + 1] - base[first];
-        if (why.empty() && has_streams) {
-            const auto known = sound_streams.find(streams.__offset);
-            if (known == sound_streams.end() || known->second != tiles) {
-                why = stream_offsets_error(streams, tiles, file_size, name);
-                if (why.empty()) sound_streams[streams.__offset] = tiles;
-            }
-        }
+        if (why.empty() && has_streams)
+            why = stream_offsets_error_once(streams, tiles, file_size, name, sound_streams);
         if (!why.empty()) return why;
     }
     return {};

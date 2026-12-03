@@ -21,6 +21,7 @@
 #include <sstream>
 #include <span>
 #include <string>
+#include <type_traits>
 
 namespace Iris::File::cipher_streams {
 
@@ -33,13 +34,25 @@ inline constexpr std::uint32_t RANS_REFILL_BYTES = 2;
 inline constexpr std::uint32_t RANS_STATE_LOWER_BOUND = 1u << 16;
 /// LANES is a u8, so a stream has at most this many lanes.
 inline constexpr std::uint32_t MAX_LANES = 255;
+/// The LANES byte that opens a VQ index stream.
+inline constexpr std::uint32_t LANES_BYTES = 1;
 /// Each lane's LENGTHS entry is a u32.
 inline constexpr std::uint32_t LENGTH_BYTES = 4;
+/// A cipher stream offsets entry's SIZE is a u24, so a stream is at most this.
+inline constexpr std::uint64_t MAX_STREAM_SIZE = 0xFFFFFF;
 
 /// The entropy tables' payload: a u32 symbol count for each row, then every
 /// row's u16 frequencies (spec, Cipher Entropy Tables).
 inline constexpr std::uint32_t TABLE_SYMBOL_COUNT_BYTES = 4;
 inline constexpr std::uint32_t TABLE_FREQUENCY_BYTES    = 2;
+/// PRECISION's range: a row's frequencies sum to 2^PRECISION, and each is a
+/// u16 of at least 1 (spec, Cipher Entropy Tables, conformance).
+inline constexpr std::uint64_t MIN_PRECISION = 1;
+inline constexpr std::uint64_t MAX_PRECISION = 16;
+/// ROWS is a u16.
+inline constexpr std::uint64_t MAX_ROWS = 0xFFFF;
+/// A row codes at least this many symbols.
+inline constexpr std::uint64_t MIN_SYMBOLS = 2;
 
 /// MODEL_CONTRACT_RGB_CORRECTIONS works on cells of 4x4 pixels, each of red,
 /// green and blue: a cell's edge, and its values, which a codebook entry under
@@ -48,6 +61,39 @@ inline constexpr std::uint32_t TABLE_FREQUENCY_BYTES    = 2;
 inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_EDGE   = 4;
 inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
 
+// RTM Cipher_01 (the validator), Cipher_02 (the Builder)
+/// Whether a codebook of @p d values an entry, in @p role, breaks its model's
+/// @p contract: under MODEL_CONTRACT_RGB_CORRECTIONS an entry added after the
+/// model corrects one cell, so it holds RGB_CORRECTIONS_CELL_VALUES.
+[[nodiscard]] inline bool codebook_breaks_contract(constants::ModelContracts contract, constants::CodebookRoles role,
+                                                   std::uint64_t d) noexcept {
+    return contract == constants::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS &&
+           role == constants::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL && d != RGB_CORRECTIONS_CELL_VALUES;
+}
+
+// RTM Cipher_01 (the validator), Cipher_02 (the Builder)
+/// Why row @p row of @p symbols frequencies is no probability distribution at
+/// @p precision, or an empty string: every frequency at least 1, and the row
+/// summing to 2^precision. @p frequency_of gives symbol s's frequency, so the
+/// validator reads the file's bytes and the Builder its caller's values with
+/// one rule.
+template <class FrequencyOf>
+    requires std::is_invocable_r_v<std::uint16_t, FrequencyOf, std::uint64_t>
+[[nodiscard]] std::string row_frequencies_error(std::uint64_t precision, std::uint64_t row, std::uint64_t symbols,
+                                                FrequencyOf frequency_of) {
+    std::uint64_t sum = 0;
+    for (std::uint64_t s = 0; s < symbols; ++s) {
+        const std::uint16_t f = frequency_of(s);
+        if (f == 0)
+            return "give symbol " + std::to_string(s) + " of row " + std::to_string(row) + " a frequency of 0";
+        sum += f;
+    }
+    if (sum == (std::uint64_t{1} << precision)) return {};
+    return "row " + std::to_string(row) + " sums to " + std::to_string(sum) + " where PRECISION " +
+           std::to_string(precision) + " needs " + std::to_string(std::uint64_t{1} << precision);
+}
+
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
 /// Why @p run bytes cannot be one lane's run, or nullptr.
 [[nodiscard]] inline const char* lane_run_error(std::uint64_t run) noexcept {
     if (run < RANS_STATE_BYTES) return "shorter than its 4-byte initial state";
@@ -62,6 +108,7 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     return state < RANS_STATE_LOWER_BOUND ? "below 2^16" : nullptr;
 }
 
+// RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Slice @p stream, a VQ index stream (LANES u8, LENGTHS u32 for each lane,
 /// then the runs), into its lanes. Sets @p count to LANES and writes each
 /// lane's span into @p lanes while it has room; a caller that only checks
@@ -74,12 +121,12 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     if (stream.empty()) return "holds no LANES byte";
     const std::uint32_t lane_count = stream[0];
     if (lane_count < 1) return "declares 0 lanes";
-    const std::uint64_t header = 1 + std::uint64_t{LENGTH_BYTES} * lane_count;
+    const std::uint64_t header = LANES_BYTES + std::uint64_t{LENGTH_BYTES} * lane_count;
     if (stream.size() < header)
         return "is " + std::to_string(stream.size()) + " bytes, short of its " + std::to_string(header) +
                "-byte lane header";
     const auto run_of = [&stream](std::uint32_t l) {
-        return ::Iris::File::load<std::uint32_t>(stream.data() + 1 + std::size_t{LENGTH_BYTES} * l);
+        return ::Iris::File::load<std::uint32_t>(stream.data() + LANES_BYTES + std::size_t{LENGTH_BYTES} * l);
     };
     // The total first, in 64 bits (255 lanes of a u32 each cannot wrap it), so
     // no lane is sliced until every run is known to lie inside the stream.
@@ -109,6 +156,7 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     return {};
 }
 
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
 /// The bytes one codebook value of @p dtype takes, or 0 for a DTYPE this
 /// version does not define. A switch with no default, so a new member is a
 /// compiler diagnostic here.
@@ -173,7 +221,7 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
                                                       std::span<std::span<const BYTE>> rows) {
     const std::uint64_t precision = tables.precision().value_or(0);
     const std::uint64_t row_count = tables.rows().value_or(0);
-    if (precision < 1 || precision > 16 || row_count < 1)
+    if (precision < MIN_PRECISION || precision > MAX_PRECISION || row_count < 1)
         return name + "'s entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " +
                std::to_string(row_count);
     const ::Iris::File::ByteSpan run    = tables.bytes();
@@ -189,9 +237,10 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     std::uint64_t need = counts;
     for (std::uint64_t r = 0; r < row_count; ++r) {
         const std::uint32_t symbols = symbols_of(r);
-        if (symbols < 2)
+        if (symbols < MIN_SYMBOLS)
             return name + "'s entropy tables' row " + std::to_string(r) + " has " + std::to_string(symbols) +
-                   (symbols == 1 ? " symbol" : " symbols") + ", where a row needs at least 2";
+                   (symbols == 1 ? " symbol" : " symbols") + ", where a row needs at least " +
+                   std::to_string(MIN_SYMBOLS);
         need += std::uint64_t{TABLE_FREQUENCY_BYTES} * symbols;
     }
     if (need != run.size)
@@ -201,18 +250,11 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     for (std::uint64_t r = 0; r < row_count; ++r) {
         const std::uint32_t symbols = symbols_of(r);
         if (r < rows.size()) rows[r] = {frequency, std::size_t{TABLE_FREQUENCY_BYTES} * symbols};
-        std::uint64_t sum = 0;
-        for (std::uint32_t s = 0; s < symbols; ++s, frequency += TABLE_FREQUENCY_BYTES) {
-            const std::uint16_t f = ::Iris::File::load<std::uint16_t>(frequency);
-            if (f == 0)
-                return name + "'s entropy tables give symbol " + std::to_string(s) + " of row " +
-                       std::to_string(r) + " a frequency of 0";
-            sum += f;
-        }
-        if (sum != (std::uint64_t{1} << precision))
-            return name + "'s entropy tables' row " + std::to_string(r) + " sums to " + std::to_string(sum) +
-                   " where PRECISION " + std::to_string(precision) + " needs " +
-                   std::to_string(std::uint64_t{1} << precision);
+        const std::string why = row_frequencies_error(precision, r, symbols, [frequency](std::uint64_t s) {
+            return ::Iris::File::load<std::uint16_t>(frequency + TABLE_FREQUENCY_BYTES * s);
+        });
+        if (!why.empty()) return name + "'s entropy tables " + why;
+        frequency += std::uint64_t{TABLE_FREQUENCY_BYTES} * symbols;
     }
     return {};
 }

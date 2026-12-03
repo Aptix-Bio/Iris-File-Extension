@@ -150,6 +150,10 @@ enum class FileError : std::uint32_t {
     UNEXPECTED_EXCEPTION,   ///< an exception IFE does not throw reached a public function
     SYSTEM_ERROR,           ///< the operating system refused a resource (a thread that would not start)
     OUTPUT_TOO_SMALL,       ///< the caller's output span cannot hold what the call returns
+    // Added 2026-12-03 (R-10.20.20), the first Builder call to return a
+    // Result; R-9 moves the rest of the Builder onto them.
+    BUILDER_FINALIZED,      ///< a write to a Builder after `finalize`
+    ARENA_EXHAUSTED,        ///< the Builder's arena cannot hold a claim; reserve a larger capacity
 };
 
 /// Access to a mapped Iris file: the identity every file-level operation takes.
@@ -236,11 +240,21 @@ struct IFE_EXPORT CipherEntryView {
     };
     /// The probability tables the entry's streams are coded against (spec,
     /// Cipher Entropy Tables).
-    struct EntropyTables {
-        uint8_t precision = 0;   ///< each row sums to 2^precision
-        /// Row r's frequencies at rows[r], a u16 for each symbol, each row its
-        /// own length; a VQ index stream codes with row 0.
-        std::vector<std::span<const BYTE>> rows;
+    /// A lens over the block's payload as validated, so a read builds nothing
+    /// (D14): the accessors find a row in place.
+    struct IFE_EXPORT EntropyTables {
+        uint8_t  precision = 0;   ///< each row sums to 2^precision
+        uint16_t rowCount  = 0;   ///< ROWS; a VQ index stream codes with row 0
+        /// Each row's u32 symbol count, then every row's u16 frequencies, each
+        /// row its own length.
+        std::span<const BYTE> payload;
+        /// Row @p r's symbol count, or 0 past `rowCount`.
+        [[nodiscard]] uint32_t symbols(uint16_t r) const noexcept;
+        /// Row @p r's frequencies, a little-endian u16 for each symbol; empty
+        /// past `rowCount`.
+        [[nodiscard]] std::span<const BYTE> row(uint16_t r) const noexcept;
+        /// Symbol @p s's frequency in row @p r, or 0 past the row or its symbols.
+        [[nodiscard]] uint16_t frequency(uint16_t r, uint32_t s) const noexcept;
     };
     uint16_t firstLayer = 0;   ///< the lowest-resolution layer the entry serves
     uint16_t lastLayer  = 0;   ///< the highest-resolution layer the entry serves
@@ -602,13 +616,17 @@ public:
      * checks what the entries alone cannot: each entry's layers against the
      * pyramid, and its codebook's tile count against those layers' tiles.
      *
-     * @throws std::invalid_argument, before anything is claimed, for input that
-     *         would break the specification, naming the entry and what;
-     *         std::runtime_error, after the claim, when the run would end past
-     *         the 40-bit offset range its stream entries hold;
-     *         std::logic_error after `finalize`.
+     * @p placement is written only on success. Failures, each naming the
+     * offending value:
+     * - CONFORMANCE, before anything is claimed, for input that would break
+     *   the specification, naming the entry and what;
+     * - BUILDER_FINALIZED after `finalize`;
+     * - ARENA_EXHAUSTED when the arena cannot hold the run and its streams;
+     * - VALUE_TOO_WIDE, after the claim, when the run would end past the
+     *   40-bit offset range its stream entries hold.
      */
-    CipherRunPlacement append_cipher(std::span<const CipherEntryInfo> entries) const;
+    [[nodiscard]] Result append_cipher(std::span<const CipherEntryInfo> entries,
+                                       CipherRunPlacement& placement) const noexcept;
 
     /** @brief The associated-image entries, in append order, as `append_image`
      *         recorded them — the source a caller composes `ImagesCreateInfo`

@@ -162,7 +162,11 @@ flowchart LR
     `spec/document_tools/mathjax_fill_only.rb` drops the zero-width stroke
     MathJax puts on its glyphs, which prawn-svg 0.34.2 draws as a hairline that
     makes every equation read as bold; it refuses to load beside any other
-    version of either gem, so an upgrade rechecks the fix.
+    version of either gem, so an upgrade rechecks the fix. Both jobs restore
+    `.deps/document` from a cache keyed by the two lockfiles and the Ruby
+    version, so a run installs the toolchain only when a lock moves; a cache
+    from an earlier lock is restored by the key's prefix, and the script's
+    `bundle check` and lockfile comparison install what that lock moved.
 19. **A draft pull request runs no CI.** Every job in `ci.yml` is skipped while
     the pull request is a draft, and the `ready_for_review` event starts its
     first run, since runner time is spent only where a result is wanted; the

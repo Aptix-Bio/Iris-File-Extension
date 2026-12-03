@@ -51,8 +51,9 @@ name: CI
 on:
   push:
     branches: [main, 'spec/**']
-  # A draft pull request spends no runner time: every job below skips a draft,
-  # and marking the pull request ready for review starts its first run.
+  # CI-4.5, PIPELINE rule 19 (RTM Pipeline_05): a draft pull request spends
+  # no runner time: every job below skips a draft, and marking the pull
+  # request ready for review starts its first run.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -320,6 +321,16 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+      # PIPELINE rule 18 (RTM Pipeline_05): the gems and MathJax that
+      # build_document.sh installs into .deps/document, restored by the
+      # lockfiles and the Ruby they built under, so a run fetches them only when
+      # a lockfile changes; a partial hit by the prefix leaves build_document.sh
+      # to update what the lockfiles moved.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/document
+          key: document-ruby-3.3-${{ hashFiles('spec/document_tools/Gemfile.lock', 'spec/document_tools/package-lock.json') }}
+          restore-keys: document-ruby-3.3-
 
       # A schema change that breaks the document fails here rather than at
       # publication. The narrative is hand-written; every layout and value

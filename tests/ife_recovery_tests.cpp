@@ -144,7 +144,9 @@ std::vector<BYTE> shared_model_slide() {
     builder.append_tile(1, 1, tile.data(), tile.size());
     const std::vector<CipherEntryInfo> entries = {{.firstLayer = 0, .lastLayer = 0, .model = model},
                                                   {.firstLayer = 1, .lastLayer = 1, .model = model}};
-    const Offset cipher_at = builder.append_cipher(entries).at;
+    CipherRunPlacement placed{};
+    IFE_CHECK(builder.append_cipher(entries, placed).succeeded());
+    const Offset cipher_at = placed.at;
     const auto   offsets   = builder.tile_offsets();
     const Offset tiles_at  = builder->append(b::TileOffsetsCreateInfo{.entries = offsets});
     const std::vector<b::LayerExtentEntry> extents = {{.X_TILES = 1, .Y_TILES = 1, .SCALE = 1.0f, .Z_PLANES = 1},
