@@ -66,7 +66,7 @@ struct CipherSpec {
     std::uint16_t d = 0;          ///< values an entry: 48, the RGB contract's cell
     std::uint8_t  role = 0;
     std::uint8_t  dtype = 0;
-    float         scale = 0.f;
+    float         multiplier = 0.f;
     std::uint8_t  precision = 0;
     /// The entropy tables' rows, each its own length. Row 0 codes the VQ
     /// indices, so it has K symbols; row 1 is longer, so a reader that takes
@@ -201,7 +201,7 @@ inline Expected expectations() {
     e.cipher.d             = 48;
     e.cipher.role          = 1;   // CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL
     e.cipher.dtype         = 1;   // CodebookDtypes::CODEBOOK_INT8
-    e.cipher.scale         = 1.0f / 32.0f;
+    e.cipher.multiplier    = 1.0f / 32.0f;
     e.cipher.precision     = 16;
     e.cipher.rows          = {{32768, 16384, 8192, 8192}, {16384, 16384, 16384, 8192, 8192}};
     e.cipher.stream_format = 1;   // CipherStreams::CIPHER_STREAM_VQ_INDICES

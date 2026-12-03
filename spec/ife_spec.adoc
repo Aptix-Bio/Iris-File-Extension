@@ -1204,7 +1204,7 @@ stored as DTYPE names. COUNT is their length in bytes.
   CODEBOOK_FP16.
 * Entry 0 *shall* be all zero, so that a tile whose stream offset is
   NULL_TILE takes no correction from the codebook.
-* ROLE *shall* name a codebook role and DTYPE a value type below. SCALE
+* ROLE *shall* name a codebook role and DTYPE a value type below. MULTIPLIER
   *shall* be 1.0 unless DTYPE is CODEBOOK_INT8.
 +
 --
@@ -1216,13 +1216,13 @@ include::{generated}/constants/codebook_dtypes.adoc[]
 Under CODEBOOK_ROLE_ADDED_AFTER_MODEL, with a model of
 MODEL_CONTRACT_RGB_CORRECTIONS (<<ife-model-contract-rgb-corrections>>), D
 *shall* be 48, and value _k_ of an entry corrects channel _k_ of a cell. Each
-value times SCALE is a correction in 8-bit units. Writing
-latexmath:[b_{e,k}] for value _k_ of entry _e_ as stored and _s_ for SCALE, a
+value times MULTIPLIER is a correction in 8-bit units. Writing
+latexmath:[b_{e,k}] for value _k_ of entry _e_ as stored and _m_ for MULTIPLIER, a
 cell that takes entry _e_ is corrected to:
 
 [latexmath]
 ++++
-p'_c(x, y) = \min\!\Big(1,\; \max\!\Big(0,\; p_c(x, y) + o_k + \frac{s\, b_{e,k}}{255}\Big)\Big)
+p'_c(x, y) = \min\!\Big(1,\; \max\!\Big(0,\; p_c(x, y) + o_k + \frac{m\, b_{e,k}}{255}\Big)\Big)
 ++++
 
 [[ife-cipher-entropy-tables]]

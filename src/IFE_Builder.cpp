@@ -417,7 +417,7 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
     const CipherCodebookInfo& book = *entry.codebook;
     // The codebook's shape and entry 0 by the rule the validator and the
     // Parser apply (codebook_shape_error); K is at least 2 past it.
-    const std::string shape = cs::codebook_shape_error(book.k, book.d, book.dtype, book.scale, book.values);
+    const std::string shape = cs::codebook_shape_error(book.k, book.d, book.dtype, book.multiplier, book.values);
     if (!shape.empty()) return shape;
     if (cs::codebook_breaks_contract(entry.contract, book.role, book.d))
         return "a codebook of D " + std::to_string(book.d) + " where its model's contract needs " +
@@ -505,7 +505,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
     };
     const auto codebook_of = [](const CipherCodebookInfo& book) {
         return b::CipherCodebookCreateInfo{.K = book.k, .D = book.d, .ROLE = book.role, .DTYPE = book.dtype,
-                                           .SCALE = book.scale, .bytes = book.values.data(),
+                                           .MULTIPLIER = book.multiplier, .bytes = book.values.data(),
                                            .count = book.values.size()};
     };
     const auto tables_of = [](const CipherCodebookInfo& book, const Placed& p) {

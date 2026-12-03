@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
             book_values[Size{e} * cs.d + v] = static_cast<BYTE>(v11_fixture::codebook_value(e, v));
     const b::CipherCodebookCreateInfo book_info{
         .K = cs.k, .D = cs.d, .ROLE = static_cast<k::CodebookRoles>(cs.role),
-        .DTYPE = static_cast<k::CodebookDtypes>(cs.dtype), .SCALE = cs.scale,
+        .DTYPE = static_cast<k::CodebookDtypes>(cs.dtype), .MULTIPLIER = cs.multiplier,
         .bytes = book_values.data(), .count = book_values.size()};
     // The tables' payload: each row's symbol count, then every row's frequencies.
     std::vector<BYTE> table_bytes;

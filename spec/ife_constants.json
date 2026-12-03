@@ -384,7 +384,7 @@
         },
         "CODEBOOK_ROLE_ADDED_AFTER_MODEL": {
           "value": 1,
-          "description": "The entry a cell takes is added to the model's corrections for that cell before the result is clamped; each value times SCALE is in 8-bit units, so a viewer working from 0 to 1 divides it by 255."
+          "description": "The entry a cell takes is added to the model's corrections for that cell before the result is clamped; each value times MULTIPLIER is in 8-bit units, so a viewer working from 0 to 1 divides it by 255."
         }
       }
     }
@@ -400,11 +400,11 @@
         },
         "CODEBOOK_INT8": {
           "value": 1,
-          "description": "Each value is a signed 8-bit integer; the value it represents is that integer times SCALE."
+          "description": "Each value is a signed 8-bit integer; the value it represents is that integer times MULTIPLIER."
         },
         "CODEBOOK_FP16": {
           "value": 2,
-          "description": "Each value is an IEEE 754 binary16 (half-precision) float, used as stored; SCALE is 1.0."
+          "description": "Each value is an IEEE 754 binary16 (half-precision) float, used as stored; MULTIPLIER is 1.0."
         }
       }
     }

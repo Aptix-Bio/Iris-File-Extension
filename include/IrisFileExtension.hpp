@@ -203,7 +203,7 @@ struct IFE_EXPORT CipherCodebookInfo {
     uint16_t                   d     = 0;    ///< values in each entry
     constants::CodebookRoles   role  = constants::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL;
     constants::CodebookDtypes  dtype = constants::CodebookDtypes::CODEBOOK_INT8;
-    float                      scale = 1.0f; ///< from an int8 value to the value it represents; 1.0 for any other DTYPE
+    float                      multiplier = 1.0f; ///< from an int8 value to the value it represents (MULTIPLIER); 1.0 for any other DTYPE
     std::span<const BYTE>      values;       ///< K x D values of DTYPE, entry 0 all zero
     uint8_t                    precision = 16;   ///< probability bits of the entropy table
     std::span<const uint16_t>  frequencies;  ///< ROWS x K, each row summing to 2^precision
@@ -239,7 +239,7 @@ struct IFE_EXPORT CipherEntryView {
         uint16_t                  d     = 0;    ///< values in each entry
         constants::CodebookRoles  role  = constants::CodebookRoles::CODEBOOK_ROLE_UNDEFINED;
         constants::CodebookDtypes dtype = constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED;
-        float                     scale = 0.0f; ///< from an int8 value to the value it represents
+        float                     multiplier = 0.0f; ///< from an int8 value to the value it represents (MULTIPLIER)
         std::span<const BYTE>     values;       ///< K x D values of DTYPE, entry by entry
     };
     /// The probability tables the entry's streams are coded against (spec,

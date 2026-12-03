@@ -116,7 +116,7 @@ struct Cipher {
     k::CipherStreams stream_format = k::CipherStreams::CIPHER_STREAM_VQ_INDICES;   ///< the stream offsets' STREAM
     BYTE entry0 = 0;   ///< entry 0's first byte, which the specification requires to be 0
     k::CodebookDtypes dtype = k::CodebookDtypes::CODEBOOK_INT8;   ///< the codebook's DTYPE
-    float scale = 1.0f / 32.0f;   ///< the codebook's SCALE, 1.0 for any DTYPE but CODEBOOK_INT8
+    float multiplier = 1.0f / 32.0f;   ///< the codebook's MULTIPLIER, 1.0 for any DTYPE but CODEBOOK_INT8
 };
 
 /// Writes the cipher's blocks, then its entries, then CIPHER, and returns CIPHER's offset.
@@ -131,7 +131,7 @@ Offset compose(const Builder& builder, const Cipher& c) {
         values[0] = c.entry0;
         at.codebook = builder->append(b::CipherCodebookCreateInfo{
             .K = 2, .D = c.codebook_d, .ROLE = k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL,
-            .DTYPE = c.dtype, .SCALE = c.scale,
+            .DTYPE = c.dtype, .MULTIPLIER = c.multiplier,
             .bytes = values.data(), .count = values.size()});
         // The tables: each row's symbol count, then every row's frequencies.
         std::vector<std::vector<std::uint16_t>> table = {c.frequencies};
@@ -438,16 +438,16 @@ void test_a_lane_with_a_partial_refill_is_framed_and_left_to_its_decoder() {
 
 // RTM Cipher_01, Cipher_02
 // The two rules of ife-cipher-codebook a reader relies on: a NULL_TILE stream
-// decodes as entry 0, so entry 0 corrects nothing; and SCALE multiplies only
-// CODEBOOK_INT8 values.
+// decodes as entry 0, so entry 0 corrects nothing; and MULTIPLIER multiplies
+// CODEBOOK_INT8 values alone.
 void test_a_codebook_whose_entry_0_is_not_zero_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .entry0 = 1}), "entry 0 holds 1 at byte 0"));
 }
 
-void test_an_fp16_codebook_scaled_other_than_by_1_is_refused() {
-    IFE_CHECK(validates(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .scale = 1.0f})));
-    IFE_CHECK(refused(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .scale = 0.5f}),
-                      "SCALE 0.5 where DTYPE 2 needs 1.0"));
+void test_an_fp16_codebook_with_a_multiplier_other_than_1_is_refused() {
+    IFE_CHECK(validates(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .multiplier = 1.0f})));
+    IFE_CHECK(refused(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .multiplier = 0.5f}),
+                      "MULTIPLIER 0.5 where DTYPE 2 needs 1.0"));
 }
 
 // R-10.20.22 (RTM Cipher_01, Cipher_02): an initial state below the coder's
@@ -469,7 +469,7 @@ const std::vector<BYTE> ONNX(32, 0xCD), VALUES(2 * 48, 0);
 const std::vector<std::uint16_t> FREQUENCIES = {0x8000, 0x8000};
 
 ::Iris::File::CipherCodebookInfo codebook_info(std::span<const ::Iris::File::CipherTileLanes> tiles) {
-    return {.k = 2, .d = 48, .scale = 1.0f / 32.0f, .values = VALUES, .frequencies = FREQUENCIES, .tiles = tiles};
+    return {.k = 2, .d = 48, .multiplier = 1.0f / 32.0f, .values = VALUES, .frequencies = FREQUENCIES, .tiles = tiles};
 }
 
 std::vector<BYTE> plain_slide(const std::vector<std::uint32_t>& tiles = {2}) {
@@ -630,7 +630,7 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     const std::vector<BYTE> wide(Size{2} * 48 * 2, 0);
     book.dtype = k::CodebookDtypes::CODEBOOK_FP16;
     book.values = wide;
-    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "SCALE 0.03125 where DTYPE 2 needs 1.0"));
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "MULTIPLIER 0.03125 where DTYPE 2 needs 1.0"));
     book = codebook_info(tiles);
     const std::vector<std::uint16_t> three = {0x8000, 0x4000, 0x4000};
     book.frequencies = three;
@@ -792,7 +792,7 @@ void test_the_parser_reads_the_entry_serving_a_layer() {
         IFE_CHECK(entry->codebook.has_value() && entry->codebook->k == 2 && entry->codebook->d == 48 &&
                   entry->codebook->role == k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL &&
                   entry->codebook->dtype == k::CodebookDtypes::CODEBOOK_INT8 &&
-                  entry->codebook->scale == 1.0f / 32.0f && same_bytes(entry->codebook->values, VALUES));
+                  entry->codebook->multiplier == 1.0f / 32.0f && same_bytes(entry->codebook->values, VALUES));
         IFE_CHECK(entry->entropyTables.has_value() && entry->entropyTables->precision == book.precision &&
                   entry->entropyTables->rowCount == 1 && holds(*entry->entropyTables, 0, FREQUENCIES));
         IFE_CHECK(entry->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
@@ -1028,7 +1028,7 @@ int main() {
     test_a_lane_shorter_than_a_coder_state_is_framed_and_left_to_its_decoder();
     test_a_lane_with_a_partial_refill_is_framed_and_left_to_its_decoder();
     test_a_codebook_whose_entry_0_is_not_zero_is_refused();
-    test_an_fp16_codebook_scaled_other_than_by_1_is_refused();
+    test_an_fp16_codebook_with_a_multiplier_other_than_1_is_refused();
     test_a_lane_whose_state_starts_below_the_coders_bound_is_framed_and_left_to_its_decoder();
     test_a_cipher_appended_in_place_validates();
     test_a_model_alone_appends_with_no_streams();
