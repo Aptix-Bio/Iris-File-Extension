@@ -539,10 +539,10 @@ void test_append_cipher_returns_the_failure_with_its_code() {
     IFE_CHECK(late.code_as<FileError>() == FileError::BUILDER_FINALIZED &&
               late.message.find("after finalize") != std::string::npos && placed.at == 7);
     // A model larger than the arena, ARENA_EXHAUSTED, naming the claim.
-    const Builder small = Builder::create({.capacity = Size{1} << 16, .tile_frames = false});
+    const Builder cramped = Builder::create({.capacity = Size{1} << 16, .tile_frames = false});
     const std::vector<BYTE> large(Size{1} << 20, 0xCD);
     const std::vector<::Iris::File::CipherEntryInfo> too_large = {{.model = large}};
-    const ::Iris::Result full = small.append_cipher(too_large, placed);
+    const ::Iris::Result full = cramped.append_cipher(too_large, placed);
     IFE_CHECK(full.code_as<FileError>() == FileError::ARENA_EXHAUSTED &&
               full.message.find("exhausted") != std::string::npos && placed.at == 7);
 }
