@@ -276,7 +276,10 @@ def ife_tests(
     # The codec cipher (R-10.20): optionality and the directory's rules.
     cc_test(
         name = "ife_cipher_tests",
-        srcs = ["tests/ife_cipher_tests.cpp"],
+        srcs = [
+            "tests/ife_cipher_tests.cpp",
+            "tests/ife_corpus_path.hpp",
+        ],
         copts = copts,
         size = "small",
         deps = [ife],

@@ -1390,8 +1390,9 @@ bytes, which *shall* lie inside the run. The cell's codebook entry is _s_.
   read to the end, and a decoder *shall* otherwise treat the stream as corrupt.
 * A reader that does not decode the stream checks only its framing above
   (LANES, LENGTHS and SIZE) and hands its lanes to a decoder as framed; the
-  rules of this list are the decoder's to check, since each needs the lane's
-  bytes decoded.
+  rules of this list are the rANS coder's own, which a decoder configured from
+  the parameters above checks, so the file's framing does not depend on any
+  one coder's implementation.
 
 NOTE: An encoder starts each lane at latexmath:[x = B] and codes its cells
 last to first. Before coding _s_, if latexmath:[x \ge 2^{R} (B / M) f_s] it emits

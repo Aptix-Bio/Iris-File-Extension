@@ -186,9 +186,7 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
     // blocks whose self-offsets were destroyed.
     for (const auto& [off, entry] : scan_map) {
         B.cover.emplace(off, entry.size);
-        if (entry.type != Abstraction::MAP_ENTRY_FILE_HEADER &&
-            entry.type != Abstraction::MAP_ENTRY_TILE_PIXEL_DATA &&
-            entry.type != Abstraction::MAP_ENTRY_CIPHER_STREAM &&
+        if (entry.type != Abstraction::MAP_ENTRY_FILE_HEADER && !is_stream(entry.type) &&
             entry.type != Abstraction::MAP_ENTRY_TILE_FRAME)
             B.anchors.emplace(off, Anchor{Abstraction::recovery_for(entry.type), false, true});
     }
@@ -213,9 +211,7 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
     // does; one a damaged entry moved rarely meets even one. Decided first,
     // because the array extents below are measured against these boundaries.
     for (const auto& [off, entry] : scan_map)
-        if ((entry.type == Abstraction::MAP_ENTRY_TILE_PIXEL_DATA ||
-             entry.type == Abstraction::MAP_ENTRY_CIPHER_STREAM) &&
-            !meets_both(B, off, entry.size))
+        if (is_stream(entry.type) && !meets_both(B, off, entry.size))
             B.loose.insert(off);
     // An array covers what its bytes support, decided now that the streams
     // after it are charged: a stamp that damage inflated must not swallow them.
@@ -568,8 +564,11 @@ bool meets_both(const Board& B, uint64_t at, uint64_t length) {
     const uint64_t entries = static_cast<uint64_t>(before->first) + shape.header;
     if (shape.entry == 0 || at < entries || (at - entries) % entry_width(B, before->first, shape) != 0)
         return false;
+    // Read the entries both the stamp and the bytes support (read_slots), so a
+    // COUNT that damage inflated stops at the array's end.
     std::vector<Recovery::Slot> slots;
-    slots_of(B.base, B.size, B.version, before->first, a->second.tag, slots);
+    if (!read_slots(B, before->first, a->second.tag, slots, nullptr))
+        return false;
     return std::any_of(slots.begin(), slots.end(), [at](const Recovery::Slot& s) {
         return stream_entry(s.repr) != Abstraction::MAP_ENTRY_UNDEFINED && s.stored == at;
     });
