@@ -67,6 +67,7 @@ expect(printed "<li>A list item include::{generated}/constants/tile_encodings.ad
        "${tables}" "${tables}" "include::{generated}/constants/tile_encodings.adoc[]")
 expect(never_included "<p>CIPHER</p>" "constants/tile_encodings.adoc" "${tables}" "layout/cipher.adoc")
 expect(empty_html "" "${tables}" "${tables}" "no rendered document")
+expect(no_tables "<p>CIPHER</p>" "" "" "no generated tables")
 file(MAKE_DIRECTORY "${root}/no_html")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DHTML=${root}/no_html/ife_spec.html" "-DDOCS=${root}/no_html/docs"
                         "-DNARRATIVE=${root}/no_html/ife_spec.adoc" -P "${script}"
@@ -83,4 +84,4 @@ file(REMOVE_RECURSE "${root}")
 if(failures GREATER 0)
     message(FATAL_ERROR "document gates: ${failures} case(s) failed")
 endif()
-message(STATUS "document gates: 6 cases as expected")
+message(STATUS "document gates: 7 cases as expected")

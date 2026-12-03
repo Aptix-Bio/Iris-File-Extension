@@ -189,9 +189,10 @@ Result               IFE_EXPORT is_iris_slide_file      (const FileAccessInfo&) 
  */
 Result               IFE_EXPORT validate_file_structure (const FileAccessInfo&) noexcept;
 
-/// One tile's VQ index stream as its rANS lane runs, each its u32 initial
-/// state then its u16 refills; empty to omit the tile's stream, which then
-/// decodes as codebook entry 0 throughout.
+/// One tile's VQ index stream as its rANS lane runs, each coded under the
+/// specification's `cipher_rans` parameters by the caller's coder; the Builder
+/// frames them as given. Empty to omit the tile's stream, which then decodes as
+/// codebook entry 0 throughout.
 using CipherTileLanes = std::span<const std::span<const BYTE>>;
 
 /// A codebook, its entropy table and the index stream of every tile of its
@@ -380,7 +381,9 @@ public:
     /// cell decodes as codebook entry 0. A stream with more lanes than
     /// @p lanes holds is OUTPUT_TOO_SMALL, naming the count; a layer or tile
     /// the slide does not have is NO_SUCH_TILE. Outputs are written only on
-    /// success.
+    /// success. A lane is handed out as framed: whether its run holds a state
+    /// and whole words the rANS decoder checks, under the specification's
+    /// cipher_rans parameters.
     [[nodiscard]] Result cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
                                       uint8_t& count) const noexcept;
 

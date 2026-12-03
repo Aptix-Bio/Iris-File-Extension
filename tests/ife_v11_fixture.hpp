@@ -74,8 +74,9 @@ struct CipherSpec {
     std::vector<std::vector<std::uint16_t>> rows;
     std::uint16_t stream_format = 0;
     /// Each tile's cipher stream as its lanes' runs, in tile order, each run
-    /// its u32 initial state then its u16 refills; empty for a tile whose
-    /// stream is omitted (NULL_TILE).
+    /// its initial state then its words under the specification's
+    /// `cipher_rans` parameters; empty for a tile whose stream is omitted
+    /// (NULL_TILE).
     std::vector<std::vector<std::vector<std::uint8_t>>> lanes;
 };
 
@@ -204,8 +205,9 @@ inline Expected expectations() {
     e.cipher.precision     = 16;
     e.cipher.rows          = {{32768, 16384, 8192, 8192}, {16384, 16384, 16384, 8192, 8192}};
     e.cipher.stream_format = 1;   // CipherStreams::CIPHER_STREAM_VQ_INDICES
-    // Real rANS lanes over row 0, each its u32 final encoder state then its
-    // u16 words: encoded by a coder written from the specification, decoded
+    // Real rANS lanes over row 0 under the specification's cipher_rans
+    // parameters, each its final encoder state then its words: encoded by a
+    // coder written from the specification, decoded
     // back by Iris-Slide's coder and by a decoder written from the same text,
     // all three agreeing. Tile 0 holds cell i = i mod 4 in two lanes, tile 1
     // cell i = 3 where i mod 16 is 15 and 0 elsewhere in one; tiles 2 and 3

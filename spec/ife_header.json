@@ -59,7 +59,7 @@
           ]
         },
         {
-          "text": "The codec cipher gains its directory: CIPHER_ENTRIES, one entry for each range of layers, with a slot for each block those layers use, the ONNX model, the codebook, the entropy tables and the cipher stream offsets, every block defined openly so that any reader can decode what a slide carries. The entropy tables hold rows of symbol frequencies, each row its own length, for any stream format to code against; a tile's VQ index stream is rANS-coded with row 0 in lanes over a 32-bit state with 16-bit refills. A reader may draw the tiles without the cipher.",
+          "text": "The codec cipher gains its directory: CIPHER_ENTRIES, one entry for each range of layers, with a slot for each block those layers use, the ONNX model, the codebook, the entropy tables and the cipher stream offsets, every block defined openly so that any reader can decode what a slide carries. The entropy tables hold rows of symbol frequencies, each row its own length, for any stream format to code against; a tile's VQ index stream is rANS-coded with row 0 in lanes, under coder parameters the specification names (RANS_STATE_BITS, RANS_STATE_LOWER_BOUND, RANS_REFILL_BITS), so that any rANS decoder configured with them reads it, and the coder's rules are the decoder's to check. A reader may draw the tiles without the cipher.",
           "sections": [
             "ife-cipher",
             "ife-cipher-entries",

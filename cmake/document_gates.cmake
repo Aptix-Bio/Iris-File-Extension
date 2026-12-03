@@ -45,6 +45,10 @@ endif()
 #    missing while the generator writes it and --check passes.
 file(READ "${NARRATIVE}" narrative)
 file(GLOB_RECURSE tables RELATIVE "${DOCS}" "${DOCS}/constants/*.adoc" "${DOCS}/layout/*.adoc")
+# A folder holding none, a wrong or relative -DDOCS among the causes, would let this gate pass on nothing.
+if(NOT tables)
+    message(FATAL_ERROR "document gates: no generated tables under ${DOCS}/constants or ${DOCS}/layout")
+endif()
 list(SORT tables)
 set(missing "")
 foreach(table IN LISTS tables)

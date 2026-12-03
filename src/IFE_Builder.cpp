@@ -7,7 +7,7 @@
 
 #include "IFE_Builder.hpp"
 #include "IFE_Parser.hpp"       // Parser_t, for Builder_t::query()
-#include "IFE_CipherStreams.hpp" // the lane rule, for append_cipher's streams
+#include "IFE_CipherStreams.hpp" // the stream framing, for append_cipher's streams
 #include "IFE_Failure.hpp"      // Failure, boundary: append_cipher's Result
 
 #include <algorithm>
@@ -374,19 +374,6 @@ std::vector<b::TileOffsetEntry> Builder_t::tile_offsets() const
 namespace {
 
 // RTM Cipher_02
-/// Why @p lane cannot be one lane's run, as " is N bytes, ..." or " has initial
-/// state N, ...", or an empty string: the lane rule the validator applies.
-std::string lane_error(std::span<const BYTE> lane) {
-    namespace cs = cipher_streams;
-    if (const char* why = cs::lane_run_error(lane.size()))
-        return " is " + std::to_string(lane.size()) + " bytes, " + why;
-    const std::uint32_t state = load<std::uint32_t>(lane.data());
-    if (const char* why = cs::lane_state_error(state))
-        return " has initial state " + std::to_string(state) + ", " + why;
-    return {};
-}
-
-// RTM Cipher_02
 /// Why a codebook's tiles' lane runs cannot be framed as VQ index streams, or
 /// an empty string, with each tile's stream size written into @p stream_sizes
 /// (0 for a tile whose stream is omitted).
@@ -399,11 +386,9 @@ std::string stream_sizes_error(const CipherCodebookInfo& book, std::vector<Size>
         if (lanes.size() > cs::MAX_LANES)
             return "tile " + std::to_string(tile) + " has " + std::to_string(lanes.size()) + " lanes; LANES is a u8";
         Size bytes = cs::LANES_BYTES + Size{cs::LENGTH_BYTES} * lanes.size();
-        for (Size l = 0; l < lanes.size(); ++l) {
-            const std::string why = lane_error(lanes[l]);
-            if (!why.empty()) return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + why;
-            bytes += lanes[l].size();
-        }
+        // Each lane's run is framed as its caller coded it; what it decodes to is
+        // the decoder's to check (R-10.20.22).
+        for (Size l = 0; l < lanes.size(); ++l) bytes += lanes[l].size();
         if (bytes > cs::MAX_STREAM_SIZE)
             return "tile " + std::to_string(tile) + "'s stream of " + std::to_string(bytes) +
                    " bytes is past SIZE's 24 bits";
