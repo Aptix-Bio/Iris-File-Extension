@@ -195,7 +195,7 @@ struct IFE_EXPORT CipherCodebookInfo {
     uint16_t                   d     = 0;    ///< values in each entry
     constants::CodebookRoles   role  = constants::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL;
     constants::CodebookDtypes  dtype = constants::CodebookDtypes::CODEBOOK_INT8;
-    float                      scale = 1.0f; ///< from an int8 value to the value it represents
+    float                      scale = 1.0f; ///< from an int8 value to the value it represents; 1.0 for any other DTYPE
     std::span<const BYTE>      values;       ///< K x D values of DTYPE, entry 0 all zero
     uint8_t                    precision = 16;   ///< probability bits of the entropy table
     std::span<const uint16_t>  frequencies;  ///< ROWS x K, each row summing to 2^precision

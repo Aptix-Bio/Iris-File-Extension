@@ -8,11 +8,11 @@ This is the official implementation of the Iris File Extension specification, pa
 > specification document itself (LaTeX/HTML).
 
 > [!TIP]
-> **Smaller slides with the CIPHER block.** Version 1.1 adds the CIPHER block: a small network and a codebook of
-> corrections, trained on the slide's own tiles, that a viewer applies to each decoded tile. A slide stored as AV1
-> with its cipher is about 55 to 70 % smaller than the same slide as JPEG quality 90 and draws at that quality
-> (49.3 MB against 157.9 MB on a slide from NCI's Imaging Data Commons), as measured by the
-> [Iris Slide](https://github.com/Aptix-Bio/Iris-Slide.git) encoder. This repository serializes
+> **Smaller slides with the CIPHER block.** Version 1.1, still a draft, adds the CIPHER block: a small network and
+> a codebook of corrections, trained on the slide's own tiles, that a viewer applies to each decoded tile. Measured
+> with the [Iris Slide](https://github.com/Aptix-Bio/Iris-Slide) encoder, a slide stored as AV1 with its cipher was
+> about 55 to 70 % smaller than the same slide as JPEG quality 90 and drew at that quality (49.3 MB against
+> 157.9 MB on a slide from NCI's Imaging Data Commons); the saving depends on the slide. This repository serializes
 > and validates the block; Iris Slide trains and writes it.
 
 Example Iris slide files are hosted to test decoding are hosted at [the Iris-Example-Files repository](https://github.com/IrisDigitalPathology/Iris-Example-Files). 
