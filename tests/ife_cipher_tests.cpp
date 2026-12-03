@@ -462,8 +462,10 @@ Appended appended(const char* name, std::span<const ::Iris::File::CipherEntryInf
     ::Iris::File::store<std::uint64_t>(base + b::FILE_HEADER::offset::FILE_SIZE, placed.at + placed.total);
     const Offset table = ::Iris::File::load<std::uint64_t>(base + b::FILE_HEADER::offset::TILE_TABLE_OFFSET);
     ::Iris::File::store<std::uint64_t>(base + table + b::TILE_TABLE::offset::CIPHER_OFFSET, placed.at);
-    memory.truncate_file(static_cast<std::size_t>(placed.at + placed.total));
+    // Unmapped before the resize, since Windows refuses SetEndOfFile on a file
+    // with a mapped view: the order Iris::Memory::truncate_file documents.
     memory.close();
+    std::filesystem::resize_file(path, placed.at + placed.total);
     return {path, placed};
 }
 
@@ -503,9 +505,10 @@ void test_a_builder_on_a_callers_memory_leaves_the_header_to_it() {
         IFE_CHECK(throws<std::invalid_argument>([&] { Builder::create({.memory = &memory, .head = 0}); }));
         IFE_CHECK(throws<std::invalid_argument>([&] {
             Builder::create({.memory = &memory, .head = memory.capacity() + 1}); }));
-        memory.truncate_file(slide_bytes.size());
         memory.close();
     }
+    // After the unmap, as in appended(), since Windows refuses to resize a mapped file.
+    std::filesystem::resize_file(path, slide_bytes.size());
     IFE_CHECK(read_back(path) == slide_bytes);   // nothing written, nothing moved
     std::filesystem::remove(path);
 }
