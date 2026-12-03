@@ -1305,6 +1305,10 @@ array (<<ife-tile-offsets>>).
 * COUNT *shall* equal the number of tiles in its entry's layers. A tile's
   stream offset is at the tile's place among those tiles, counted in the tile
   offsets array's order from the first tile of FIRST_LAYER.
+* A stream that is not omitted *shall* start after the file header
+  (<<ife-file-header>>) and *shall* end inside the file: OFFSET at least the
+  size of the file header of the file's version, and OFFSET plus SIZE at most
+  FILE_SIZE. A reader *shall* refuse a stream placed otherwise.
 * An encoder *may* write each cipher stream directly after its tile's bytes,
   so that one range request returns both, or after the cipher run, as an
   encoder that adds a codec cipher to a slide already written does.
