@@ -68,8 +68,9 @@ std::vector<Abstraction::Gap> gaps_of(const std::vector<BYTE>& f) {
 }
 
 /// Whether a slot names a headerless stream, whose extent only its entry
-/// claims, instead of a block. A switch with no default, so a new kind of slot
-/// is a compiler diagnostic here.
+/// claims, instead of a block. The test's own mapping, written apart from the
+/// library's stream_entry so that each checks the other. A switch with no
+/// default, so a new kind of slot is a compiler diagnostic here.
 bool names_stream(Recovery::SlotRepr repr) {
     switch (repr) {
         case Recovery::SlotRepr::TileEntry:

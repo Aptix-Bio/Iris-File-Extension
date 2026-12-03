@@ -20,6 +20,8 @@
 #include "IFE_Primitives.hpp"
 #include "IrisFileExtension.hpp"
 
+#include "ife_corpus_path.hpp"
+
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -461,9 +463,10 @@ std::filesystem::path written(const std::vector<BYTE>& f, const char* name) {
     return path;
 }
 
+/// The slide's bytes as the file now holds them; empty, with the reason on
+/// stderr, if it cannot be read whole (ife_read_file).
 std::vector<BYTE> read_back(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return ife_read_file(path.string());
 }
 
 /// The slide mapped writable as Iris-Slide maps it: its own memory, with room past its end.
@@ -659,6 +662,8 @@ void test_the_builder_frames_lanes_whatever_their_coder_state() {
     const ::Iris::Result sliced = parser.cipher_lanes(0, 0, lanes, count);
     IFE_CHECK(sliced.succeeded() && count == 2);
     IFE_CHECK(lanes[0].size() == cut.size() && lanes[1].size() == low.size());
+    parser = {};   // the mapping released before the file is removed, as Windows requires
+    std::filesystem::remove(a.path);
 }
 
 void test_the_parser_hands_out_each_lane() {

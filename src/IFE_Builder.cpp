@@ -410,36 +410,33 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
     if (entry.firstLayer > entry.lastLayer)
         return "layers " + std::to_string(entry.firstLayer) + " to " + std::to_string(entry.lastLayer) +
                " are reversed";
-    if (entry.model.empty() && !entry.codebook) return "the entry names no block";
-    const CipherCodebookInfo* book = entry.codebook;
-    if (!book) return {};
-    if (entry.model.empty()) return "a codebook needs its entry's ONNX model";
-    const Size width = cs::codebook_value_bytes(book->dtype);
-    if (width == 0) return "codebook DTYPE " + std::to_string(static_cast<unsigned>(book->dtype)) + " is undefined";
-    if (book->k < 2 || book->d < 1)
-        return "a codebook of K " + std::to_string(book->k) + " and D " + std::to_string(book->d);
-    if (cs::codebook_breaks_contract(entry.contract, book->role, book->d))
-        return "a codebook of D " + std::to_string(book->d) + " where its model's contract needs " +
+    // Every entry names its model: a codebook corrects that model's output.
+    if (entry.model.empty())
+        return entry.codebook ? "a codebook needs its entry's ONNX model" : "the entry names no block";
+    if (!entry.codebook) return {};
+    const CipherCodebookInfo& book = *entry.codebook;
+    // The codebook's shape and entry 0 by the rule the validator and the
+    // Parser apply (codebook_shape_error); K is at least 2 past it.
+    const std::string shape = cs::codebook_shape_error(book.k, book.d, book.dtype, book.scale, book.values);
+    if (!shape.empty()) return shape;
+    if (cs::codebook_breaks_contract(entry.contract, book.role, book.d))
+        return "a codebook of D " + std::to_string(book.d) + " where its model's contract needs " +
                std::to_string(cs::RGB_CORRECTIONS_CELL_VALUES);
-    const Size expected = Size{book->k} * book->d * width;
-    if (book->values.size() != expected)
-        return "the codebook holds " + std::to_string(book->values.size()) + " bytes where K x D needs " +
-               std::to_string(expected);
-    const std::string values = cs::codebook_values_error(book->dtype, book->scale,
-                                                         book->values.first(Size{book->d} * width));
-    if (!values.empty()) return values;
-    const Size rows = book->frequencies.size() / book->k;
-    if (book->precision < cs::MIN_PRECISION || book->precision > cs::MAX_PRECISION || rows < 1 ||
-        rows > cs::MAX_ROWS || book->frequencies.size() % book->k != 0)
-        return std::to_string(book->frequencies.size()) + " frequencies at PRECISION " +
-               std::to_string(book->precision) + " are not whole rows of K " + std::to_string(book->k);
+    if (book.frequencies.size() % book.k != 0)
+        return std::to_string(book.frequencies.size()) + " frequencies are not whole rows of K " +
+               std::to_string(book.k);
+    const Size rows = book.frequencies.size() / book.k;
+    if (rows > cs::MAX_ROWS)
+        return std::to_string(rows) + " rows of frequencies, past ROWS' " + std::to_string(cs::MAX_ROWS);
+    const std::string tables = cs::table_shape_error(book.precision, rows);
+    if (!tables.empty()) return "the codebook's " + tables;
     for (Size r = 0; r < rows; ++r) {
-        const std::span<const std::uint16_t> row = book->frequencies.subspan(r * book->k, book->k);
-        const std::string why = cs::row_frequencies_error(book->precision, r, row.size(),
+        const std::span<const std::uint16_t> row = book.frequencies.subspan(r * book.k, book.k);
+        const std::string why = cs::row_frequencies_error(book.precision, r, row.size(),
                                                           [row](std::uint64_t s) { return row[s]; });
         if (!why.empty()) return "the frequencies " + why;
     }
-    return stream_sizes_error(*book, stream_sizes);
+    return stream_sizes_error(book, stream_sizes);
 }
 
 // RTM Cipher_02
@@ -499,6 +496,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
     struct Placed {
         Size model = 0, codebook = 0, tables = 0, streams = 0;
         bool owns_model = false;
+        std::uint16_t row_count = 0;                         ///< the tables' ROWS, at most MAX_ROWS (checked)
         std::vector<BYTE> rows;                              ///< the frequencies as stored
         std::vector<b::CipherStreamOffsetEntry> offsets;     ///< one a tile, NULL_TILE until placed
     };
@@ -510,10 +508,9 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
                                            .SCALE = book.scale, .bytes = book.values.data(),
                                            .count = book.values.size()};
     };
-    const auto tables_of = [](const CipherCodebookInfo& book, const std::vector<BYTE>& rows) {
-        return b::CipherEntropyTablesCreateInfo{.PRECISION = book.precision,
-                                                .ROWS = static_cast<std::uint16_t>(book.frequencies.size() / book.k),
-                                                .bytes = rows.data(), .count = rows.size()};
+    const auto tables_of = [](const CipherCodebookInfo& book, const Placed& p) {
+        return b::CipherEntropyTablesCreateInfo{.PRECISION = book.precision, .ROWS = p.row_count,
+                                                .bytes = p.rows.data(), .count = p.rows.size()};
     };
     const auto offsets_of = [](const Placed& p) {
         return b::CipherStreamOffsetsCreateInfo{.STREAM = k::CipherStreams::CIPHER_STREAM_VQ_INDICES,
@@ -535,10 +532,10 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         // The tables' payload: each row's symbol count, K for every row here,
         // then the rows' frequencies (spec, Cipher Entropy Tables).
         const CipherCodebookInfo& book = *e.codebook;
-        const Size row_count = book.frequencies.size() / book.k;
-        const Size counts    = row_count * cipher_streams::TABLE_SYMBOL_COUNT_BYTES;
+        p.row_count       = static_cast<std::uint16_t>(book.frequencies.size() / book.k);   // whole rows, at most MAX_ROWS
+        const Size counts = Size{p.row_count} * cipher_streams::TABLE_SYMBOL_COUNT_BYTES;
         p.rows.resize(counts + book.frequencies.size() * cipher_streams::TABLE_FREQUENCY_BYTES);
-        for (Size r = 0; r < row_count; ++r)
+        for (Size r = 0; r < p.row_count; ++r)
             ::Iris::File::store<std::uint32_t>(p.rows.data() + cipher_streams::TABLE_SYMBOL_COUNT_BYTES * r, book.k);
         for (Size f = 0; f < book.frequencies.size(); ++f)
             ::Iris::File::store<std::uint16_t>(p.rows.data() + counts + cipher_streams::TABLE_FREQUENCY_BYTES * f,
@@ -547,7 +544,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         p.codebook = head;
         head += b::size_of(codebook_of(*e.codebook));
         p.tables = head;
-        head += b::size_of(tables_of(*e.codebook, p.rows));
+        head += b::size_of(tables_of(*e.codebook, p));
         p.streams = head;
         head += b::size_of(offsets_of(p));
     }
@@ -579,16 +576,17 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         const CipherEntryInfo& e = infos[i];
         const Placed& p = placed[i];
         if (p.owns_model) fill(at + p.model, model_of(e));
+        // Each slot once: a codebook's three blocks where the entry has one, NULL_OFFSET otherwise.
+        const bool has_book = e.codebook != nullptr;
         entries[i] = {.FIRST_LAYER = e.firstLayer, .LAST_LAYER = e.lastLayer,
-                      .ONNX_MODEL_OFFSET = at + p.model, .CODEBOOK_OFFSET = k::NULL_OFFSET,
-                      .ENTROPY_TABLES_OFFSET = k::NULL_OFFSET, .STREAM_OFFSETS_OFFSET = k::NULL_OFFSET};
-        if (!e.codebook) continue;
+                      .ONNX_MODEL_OFFSET     = at + p.model,
+                      .CODEBOOK_OFFSET       = has_book ? at + p.codebook : k::NULL_OFFSET,
+                      .ENTROPY_TABLES_OFFSET = has_book ? at + p.tables : k::NULL_OFFSET,
+                      .STREAM_OFFSETS_OFFSET = has_book ? at + p.streams : k::NULL_OFFSET};
+        if (!has_book) continue;
         fill(at + p.codebook, codebook_of(*e.codebook));
-        fill(at + p.tables, tables_of(*e.codebook, p.rows));
+        fill(at + p.tables, tables_of(*e.codebook, p));
         fill(at + p.streams, offsets_of(p));
-        entries[i].CODEBOOK_OFFSET       = at + p.codebook;
-        entries[i].ENTROPY_TABLES_OFFSET = at + p.tables;
-        entries[i].STREAM_OFFSETS_OFFSET = at + p.streams;
     }
     fill(at + entries_at, b::CipherEntriesCreateInfo{.entries = entries});
     fill(at, b::CipherCreateInfo{.ENTRIES_OFFSET = at + entries_at});
@@ -732,8 +730,7 @@ std::vector<blocks::TileOffsetEntry> Builder::tile_offsets() const { return get(
 // RTM Cipher_02
 Result Builder::append_cipher(std::span<const CipherEntryInfo> entries, CipherRunPlacement& placement) const noexcept {
     return boundary("Builder::append_cipher", [this, entries, &placement] {
-        const CipherRunPlacement placed = get()->append_cipher(entries);
-        placement = placed;
+        placement = get()->append_cipher(entries);   // assigned only once the call returns
     });
 }
 std::vector<blocks::ImageEntry>      Builder::image_entries() const { return get()->image_entries(); }

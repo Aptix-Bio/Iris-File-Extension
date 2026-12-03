@@ -9,24 +9,19 @@
 cmake_minimum_required(VERSION 3.21)
 
 set(script "${CMAKE_CURRENT_LIST_DIR}/../document_gates.cmake")
-if(NOT WORK_DIR)
-    set(WORK_DIR "$ENV{TMPDIR}")
-    if(NOT WORK_DIR)
-        set(WORK_DIR "$ENV{TEMP}")
-    endif()
-    if(NOT WORK_DIR)
-        set(WORK_DIR "/tmp")
-    endif()
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/work_dir.cmake")
 string(RANDOM LENGTH 8 run)
 set(root "${WORK_DIR}/document-gates-test-${run}")
 file(REMOVE_RECURSE "${root}")
 set(failures 0)
+set(cases 0)
 
 # One case: @p html rendered from a narrative that includes @p included, beside generated tables
 # @p tables (a list of paths under the docs folder). @p phrase is the refusal expected, or empty
 # for a document that passes.
 function(expect name html included tables phrase)
+    math(EXPR cases "${cases} + 1")
+    set(cases "${cases}" PARENT_SCOPE)
     set(dir "${root}/${name}")
     file(WRITE "${dir}/ife_spec.html" "${html}")
     set(narrative "= IFE\n")
@@ -68,6 +63,7 @@ expect(printed "<li>A list item include::{generated}/constants/tile_encodings.ad
 expect(never_included "<p>CIPHER</p>" "constants/tile_encodings.adoc" "${tables}" "layout/cipher.adoc")
 expect(empty_html "" "${tables}" "${tables}" "no rendered document")
 expect(no_tables "<p>CIPHER</p>" "" "" "no generated tables")
+math(EXPR cases "${cases} + 1")
 file(MAKE_DIRECTORY "${root}/no_html")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DHTML=${root}/no_html/ife_spec.html" "-DDOCS=${root}/no_html/docs"
                         "-DNARRATIVE=${root}/no_html/ife_spec.adoc" -P "${script}"
@@ -84,4 +80,4 @@ file(REMOVE_RECURSE "${root}")
 if(failures GREATER 0)
     message(FATAL_ERROR "document gates: ${failures} case(s) failed")
 endif()
-message(STATUS "document gates: 7 cases as expected")
+message(STATUS "document gates: ${cases} cases as expected")

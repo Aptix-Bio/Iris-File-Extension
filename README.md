@@ -33,7 +33,7 @@ Incorporating the Iris File Extension into your code base is simple; Additional 
 
 No release has been tagged yet, so build from source for now. Once one is, pre-compiled binaries will be published under the **releases tab** for Linux (x86-64 and arm64), macOS (universal) and Windows (x64): each archive carries the shared and static libraries, the public headers, and the CMake package configuration that `find_package(IrisFileExtension)` resolves, pinned by SHA-256 in the release's `SHA256SUMS`, with the specification as PDF and HTML and the generated C++ layer as `IrisFileExtension-<version>-generated-source.tar.gz`. Python and JavaScript access to slides is provided today by the [Iris Slide Community Module](https://github.com/Aptix-Bio/Iris-Slide.git), which consumes this repository for slide file serialization.
 
-The C++ block layer is generated from `spec/*.json` by `generate_IFE.py`, which a CMake configure runs into the build directory (`<build>/generated_source/`); it needs only Python 3's standard library. Nothing generated is committed: run `python3 generate_IFE.py --help` for the flags, or take the generated layer from a release.
+The C++ block layer is generated from `spec/*.json` by `generate_IFE.py`, which a CMake configure runs into the build directory (`<build>/generated_source/`); it needs only Python 3.10 or later and its standard library. Nothing generated is committed: run `python3 generate_IFE.py --help` for the flags, or take the generated layer from a release.
 
 ### Non-CMake Project
 If you are **NOT** using CMake to build your project, you should still use CMake to generate the Iris File Extension library.

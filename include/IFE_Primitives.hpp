@@ -518,6 +518,14 @@ inline Abstraction::MapEntryType stream_entry(Recovery::SlotRepr repr) noexcept 
     return Abstraction::MAP_ENTRY_UNDEFINED;
 }
 
+/// Whether a map entry records a headerless stream, one stream_entry returns.
+/// The census asks this, so a new stream kind is named here and in
+/// stream_entry, beside each other in this header.
+/// RTM Recovery_01 (R-10.20.7)
+inline bool is_stream(Abstraction::MapEntryType type) noexcept {
+    return type == Abstraction::MAP_ENTRY_TILE_PIXEL_DATA || type == Abstraction::MAP_ENTRY_CIPHER_STREAM;
+}
+
 /// Record one block, keyed by offset. `size` is what the block occupies,
 /// header and payload together.
 inline void note(Abstraction::FileMap& __map, Abstraction::MapEntryType __type,

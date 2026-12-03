@@ -10,19 +10,12 @@
 cmake_minimum_required(VERSION 3.21)
 
 set(script "${CMAKE_CURRENT_LIST_DIR}/../document_toolchain.cmake")
-if(NOT WORK_DIR)
-    set(WORK_DIR "$ENV{TMPDIR}")
-    if(NOT WORK_DIR)
-        set(WORK_DIR "$ENV{TEMP}")
-    endif()
-    if(NOT WORK_DIR)
-        set(WORK_DIR "/tmp")
-    endif()
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/work_dir.cmake")
 string(RANDOM LENGTH 8 run)
 set(root "${WORK_DIR}/document-toolchain-test-${run}")
 file(REMOVE_RECURSE "${root}")
 set(failures 0)
+set(cases 0)
 
 # A tools folder holding @p files, each with placeholder text.
 function(tools_with folder)
@@ -35,6 +28,8 @@ endfunction()
 # Runs the script with the -D arguments in ARGN and expects a non-zero exit whose message holds
 # @p phrase.
 function(expect_refusal name phrase)
+    math(EXPR cases "${cases} + 1")
+    set(cases "${cases}" PARENT_SCOPE)
     execute_process(COMMAND "${CMAKE_COMMAND}" ${ARGN} -P "${script}"
                     RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE output)
     string(FIND "${output}" "${phrase}" at)
@@ -66,4 +61,4 @@ file(REMOVE_RECURSE "${root}")
 if(failures GREATER 0)
     message(FATAL_ERROR "document toolchain: ${failures} case(s) failed")
 endif()
-message(STATUS "document toolchain: 5 cases as expected")
+message(STATUS "document toolchain: ${cases} cases as expected")

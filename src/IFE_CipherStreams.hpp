@@ -20,6 +20,7 @@
 #include "IFE_Bytes.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <span>
 #include <string>
@@ -28,13 +29,13 @@
 namespace Iris::File::cipher_streams {
 
 /// LANES is a u8, so a stream has at most this many lanes.
-inline constexpr std::uint32_t MAX_LANES = 255;
+inline constexpr std::uint32_t MAX_LANES = std::numeric_limits<std::uint8_t>::max();
 /// The LANES byte that opens a VQ index stream.
-inline constexpr std::uint32_t LANES_BYTES = 1;
+inline constexpr std::uint32_t LANES_BYTES = sizeof(std::uint8_t);
 /// Each lane's LENGTHS entry is a u32.
-inline constexpr std::uint32_t LENGTH_BYTES = 4;
+inline constexpr std::uint32_t LENGTH_BYTES = sizeof(std::uint32_t);
 /// A cipher stream offsets entry's SIZE is a u24, so a stream is at most this.
-inline constexpr std::uint64_t MAX_STREAM_SIZE = 0xFFFFFF;
+inline constexpr std::uint64_t MAX_STREAM_SIZE = U24_MAX;
 
 /// The entropy tables' payload: a u32 symbol count for each row, then every
 /// row's u16 frequencies (spec, Cipher Entropy Tables).
@@ -52,7 +53,7 @@ static_assert(constants::RANS_STATE_LOWER_BOUND ==
 static_assert(MAX_PRECISION <= constants::RANS_REFILL_BITS &&
               MAX_PRECISION <= constants::RANS_STATE_BITS - constants::RANS_REFILL_BITS);
 /// ROWS is a u16.
-inline constexpr std::uint64_t MAX_ROWS = 0xFFFF;
+inline constexpr std::uint64_t MAX_ROWS = std::numeric_limits<decltype(blocks::CipherEntropyTablesCreateInfo::ROWS)>::max();
 /// A row codes at least this many symbols.
 inline constexpr std::uint64_t MIN_SYMBOLS = 2;
 
@@ -97,14 +98,13 @@ template <class FrequencyOf>
 
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Slice @p stream, a VQ index stream (LANES u8, LENGTHS u32 for each lane,
-/// then the runs), into its lanes. Sets @p count to LANES and writes each
-/// lane's span into @p lanes while it has room; a caller that only checks
-/// passes no room. Returns why the stream is not sliced as its lanes say, or
-/// an empty string.
+/// then the runs), into its lanes. On success sets @p count to LANES and
+/// writes each lane's span into @p lanes while it has room; a caller that only
+/// checks passes no room. On failure writes neither. Returns why the stream is
+/// not sliced as its lanes say, or an empty string.
 [[nodiscard]] inline std::string slice_vq_lanes(std::span<const BYTE> stream,
                                                 std::span<std::span<const BYTE>> lanes,
                                                 std::uint8_t& count) {
-    count = 0;
     if (stream.empty()) return "holds no LANES byte";
     const std::uint32_t lane_count = stream[0];
     if (lane_count < 1) return "declares 0 lanes";
@@ -161,43 +161,58 @@ template <class FrequencyOf>
            " needs 1.0";
 }
 
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
+/// Why a codebook of @p K entries of @p D values of @p dtype, scaled by
+/// @p scale and stored as @p values, breaks the specification, or an empty
+/// string: a DTYPE this version defines, at least two entries of at least one
+/// value, K x D values stored, then codebook_values_error's rules. The
+/// validator and the Parser pass the block's fields and the Builder its
+/// caller's, so the three apply one rule.
+[[nodiscard]] inline std::string codebook_shape_error(std::uint64_t K, std::uint64_t D, constants::CodebookDtypes dtype,
+                                                      float scale, std::span<const BYTE> values) {
+    const std::uint64_t width = codebook_value_bytes(dtype);
+    if (width == 0) return "codebook DTYPE " + std::to_string(static_cast<unsigned>(dtype)) + " is undefined";
+    if (K < 2 || D < 1) return "codebook has K " + std::to_string(K) + " and D " + std::to_string(D);
+    if (values.size() != K * D * width)
+        return "codebook holds " + std::to_string(values.size()) + " bytes where K x D needs " +
+               std::to_string(K * D * width);
+    return codebook_values_error(dtype, scale, values.first(static_cast<std::size_t>(D * width)));
+}
+
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Why a codebook cannot be read as K entries of D values, or an empty string.
 /// Preconditions: the block validated, so its COUNT lies inside the file.
 [[nodiscard]] inline std::string codebook_error(const blocks::CIPHER_CODEBOOK& book, const std::string& name) {
-    namespace k = ::Iris::File::constants;
-    const std::uint64_t K     = book.k().value_or(0);
-    const std::uint64_t D     = book.d().value_or(0);
-    const auto          dtype = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED);
-    const std::uint64_t width = codebook_value_bytes(dtype);
-    if (K < 2 || D < 1 || width == 0)
-        return name + "'s codebook has K " + std::to_string(K) + ", D " + std::to_string(D) + " and DTYPE " +
-               std::to_string(static_cast<unsigned>(dtype));
-    if (book.count() != K * D * width)
-        return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
-               std::to_string(K * D * width);
     const ByteSpan values = book.bytes();
-    const std::string why = codebook_values_error(dtype, book.scale().value_or(0.0f),
-                                                  std::span<const BYTE>(values.data, D * width));
+    const std::string why =
+        codebook_shape_error(book.k().value_or(0), book.d().value_or(0),
+                             book.dtype().value_or(constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED),
+                             book.scale().value_or(0.0f), std::span<const BYTE>(values.data, values.size));
     return why.empty() ? why : name + "'s " + why;
+}
+
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
+/// Why entropy tables of @p rows rows at @p precision break the
+/// specification's ranges, or an empty string: PRECISION from MIN_PRECISION to
+/// MAX_PRECISION, and at least one row. The Builder also bounds its rows by
+/// MAX_ROWS, which the file's u16 ROWS cannot pass.
+[[nodiscard]] inline std::string table_shape_error(std::uint64_t precision, std::uint64_t rows) {
+    if (precision >= MIN_PRECISION && precision <= MAX_PRECISION && rows >= 1) return {};
+    return "entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " + std::to_string(rows);
 }
 
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Why entropy tables are not ROWS probability distributions, or an empty
 /// string: the symbol counts lie inside COUNT, each row holds at least two
 /// symbols, COUNT is exactly the counts and the frequencies, every frequency is
-/// at least 1 and each row sums to 2^PRECISION. Writes row r's frequencies, a
-/// little-endian u16 for each symbol, into @p rows[r] while it has room; a
-/// caller that wants row 0 alone, as a VQ index stream does, makes room for one.
+/// at least 1 and each row sums to 2^PRECISION.
 /// Preconditions: the block validated, so its COUNT lies inside the file.
 [[nodiscard]] inline std::string entropy_tables_error(const blocks::CIPHER_ENTROPY_TABLES& tables,
-                                                      const std::string& name,
-                                                      std::span<std::span<const BYTE>> rows) {
+                                                      const std::string& name) {
     const std::uint64_t precision = tables.precision().value_or(0);
     const std::uint64_t row_count = tables.rows().value_or(0);
-    if (precision < MIN_PRECISION || precision > MAX_PRECISION || row_count < 1)
-        return name + "'s entropy tables have PRECISION " + std::to_string(precision) + " and ROWS " +
-               std::to_string(row_count);
+    const std::string   shape     = table_shape_error(precision, row_count);
+    if (!shape.empty()) return name + "'s " + shape;
     const ::Iris::File::ByteSpan run    = tables.bytes();
     const std::uint64_t          counts = row_count * TABLE_SYMBOL_COUNT_BYTES;
     if (run.size < counts)
@@ -223,7 +238,6 @@ template <class FrequencyOf>
     const BYTE* frequency = run.data + counts;
     for (std::uint64_t r = 0; r < row_count; ++r) {
         const std::uint32_t symbols = symbols_of(r);
-        if (r < rows.size()) rows[r] = {frequency, std::size_t{TABLE_FREQUENCY_BYTES} * symbols};
         const std::string why = row_frequencies_error(precision, r, symbols, [frequency](std::uint64_t s) {
             return ::Iris::File::load<std::uint16_t>(frequency + TABLE_FREQUENCY_BYTES * s);
         });

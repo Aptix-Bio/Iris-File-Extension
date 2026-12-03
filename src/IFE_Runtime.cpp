@@ -19,7 +19,6 @@
 #include "IFE_Primitives.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -538,10 +537,10 @@ std::string entropy_tables_error_once(const b::CIPHER_ENTROPY_TABLES& tables, co
         row0_symbols = known->second;
         return {};
     }
-    std::array<std::span<const BYTE>, 1> row0{};
-    std::string why = cipher_streams::entropy_tables_error(tables, name, row0);
+    std::string why = cipher_streams::entropy_tables_error(tables, name);
     if (!why.empty()) return why;
-    row0_symbols = row0[0].size() / cipher_streams::TABLE_FREQUENCY_BYTES;
+    // The symbol counts open the payload, row 0's first; the check above read them.
+    row0_symbols = ::Iris::File::load<std::uint32_t>(tables.bytes().data);
     sound.emplace(tables.__offset, row0_symbols);
     return {};
 }

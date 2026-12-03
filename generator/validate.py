@@ -741,6 +741,9 @@ def validate(
     if not revisions:
         problems.append("ife_header.json declares no revisions; every published version needs one")
     seen_versions: set[str] = set()
+    # The narrative's declared anchors, read once: the revisions' changes name
+    # them, and the anchor checks below need them too.
+    anchors = _narrative_anchors(narrative)
     for entry in revisions:
         label = entry.get("version")
         if label is None:
@@ -763,9 +766,8 @@ def validate(
             problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of changes, "
                             "each its text and the sections it modifies")
             changes = []
-        anchors_here = _narrative_anchors(narrative)
         for number, change in enumerate(changes, 1):
-            problems.extend(_change_problems(label, number, change, anchors_here))
+            problems.extend(_change_problems(label, number, change, anchors))
         if entry.get("status") == "ratified" and not entry.get("date"):
             problems.append(
                 f"revision {label!r} is marked ratified but states no date; a ratified "
@@ -790,9 +792,6 @@ def validate(
     # The specification carries no development history (D38): no date but a
     # revision's ratification.
     problems.extend(_dated_text(fields_doc, constants_doc, document, narrative))
-
-    # Both anchor checks below need the narrative's declared anchors.
-    anchors = _narrative_anchors(narrative)
 
     # ---- 6a. every block has a section for a points_to link to reach ----- #
     # The layout tables render each points_to field as a cross-reference to the

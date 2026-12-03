@@ -92,7 +92,7 @@ def section_titles(narrative: str) -> dict[str, str]:
     return titles
 
 
-def notes(document: dict, narrative: str | None = None) -> str:
+def notes(document: dict, narrative: str) -> str:
     """The release body, from the revision history that already states it.
 
     Release notes and a revision summary are the same paragraph written for
@@ -115,9 +115,9 @@ def notes(document: dict, narrative: str | None = None) -> str:
         entry.get("summary", ""),
     ]
     # The same bullets the document's Revision History lists (D34, SB-1.9,
-    # RTM Doc_02), each with the titles of the sections it modifies; an
-    # anchor stands for its title when the narrative is not given.
-    titles = section_titles(narrative) if narrative is not None else {}
+    # RTM Doc_02), each with the titles of the sections it modifies, read from
+    # the narrative's anchors.
+    titles = section_titles(narrative)
     changes = entry.get("changes", [])
     if changes:
         body += [""]
