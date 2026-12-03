@@ -14,7 +14,6 @@
 #include <cstring>
 #include <limits>
 #include <map>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -398,14 +397,9 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
     if (book->values.size() != expected)
         return "the codebook holds " + std::to_string(book->values.size()) + " bytes where K x D needs " +
                std::to_string(expected);
-    for (Size i = 0; i < Size{book->d} * width; ++i)
-        if (book->values[i] != 0) return "codebook entry 0 is not all zero";
-    if (book->dtype != k::CodebookDtypes::CODEBOOK_INT8 && book->scale != 1.0f) {
-        std::ostringstream text;
-        text << book->scale;
-        return "codebook SCALE " + text.str() + " where DTYPE " + std::to_string(static_cast<unsigned>(book->dtype)) +
-               " needs 1.0";
-    }
+    if (std::string why = cs::codebook_values_error(book->dtype, book->scale, book->values.first(Size{book->d} * width));
+        !why.empty())
+        return why;
     const Size rows = book->frequencies.size() / book->k;
     if (book->precision < 1 || book->precision > 16 || rows < 1 || rows > 0xFFFF ||
         book->frequencies.size() % book->k != 0)

@@ -56,6 +56,7 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     return nullptr;
 }
 
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
 /// Why a lane whose run starts with @p state cannot be decoded, or nullptr.
 [[nodiscard]] inline const char* lane_state_error(std::uint32_t state) noexcept {
     return state < RANS_STATE_LOWER_BOUND ? "below 2^16" : nullptr;
@@ -120,6 +121,24 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     return 0;
 }
 
+// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
+/// Why a codebook of @p dtype and @p scale, whose entry 0 is @p entry0, breaks
+/// the specification, or an empty string. Entry 0 is what a NULL_TILE stream's
+/// cells take, so it is all zero; SCALE multiplies CODEBOOK_INT8 values alone,
+/// so any other DTYPE has SCALE 1.0 (spec, Cipher Codebook).
+[[nodiscard]] inline std::string codebook_values_error(constants::CodebookDtypes dtype, float scale,
+                                                       std::span<const BYTE> entry0) {
+    for (std::size_t i = 0; i < entry0.size(); ++i)
+        if (entry0[i] != 0)
+            return "codebook entry 0 holds " + std::to_string(unsigned{entry0[i]}) + " at byte " +
+                   std::to_string(i) + "; entry 0 is all zero";
+    if (dtype == constants::CodebookDtypes::CODEBOOK_INT8 || scale == 1.0f) return {};
+    std::ostringstream text;
+    text << scale;
+    return "codebook SCALE " + text.str() + " where DTYPE " + std::to_string(static_cast<unsigned>(dtype)) +
+           " needs 1.0";
+}
+
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Why a codebook cannot be read as K entries of D values, or an empty string.
 /// Preconditions: the block validated, so its COUNT lies inside the file.
@@ -135,21 +154,10 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     if (book.count() != K * D * width)
         return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
                std::to_string(K * D * width);
-    // Entry 0 is what a NULL_TILE stream's cells take, so it corrects nothing.
     const ByteSpan values = book.bytes();
-    for (std::uint64_t i = 0; i < D * width; ++i)
-        if (values.data[i] != 0)
-            return name + "'s codebook entry 0 holds " + std::to_string(unsigned{values.data[i]}) + " at byte " +
-                   std::to_string(i) + "; entry 0 is all zero";
-    // SCALE multiplies CODEBOOK_INT8 values alone; any other DTYPE stores its corrections as they are.
-    const float scale = book.scale().value_or(0.0f);
-    if (dtype != k::CodebookDtypes::CODEBOOK_INT8 && scale != 1.0f) {
-        std::ostringstream text;
-        text << scale;
-        return name + "'s codebook has SCALE " + text.str() + " where DTYPE " +
-               std::to_string(static_cast<unsigned>(dtype)) + " needs 1.0";
-    }
-    return {};
+    const std::string why = codebook_values_error(dtype, book.scale().value_or(0.0f),
+                                                  std::span<const BYTE>(values.data, D * width));
+    return why.empty() ? why : name + "'s " + why;
 }
 
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
