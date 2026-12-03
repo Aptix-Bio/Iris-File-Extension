@@ -58,21 +58,26 @@ bool throws(Call&& call) {
     return false;
 }
 
-/// One lane's run under the 32-bit state with 16-bit refills: its u32 initial
-/// state (2^16) and `refills` u16 refills. IFE checks its shape and never decodes it.
+/// The bytes of a lane's initial state and of one refill word, from the coder's
+/// parameters the specification names.
+constexpr std::size_t STATE_BYTES  = k::RANS_STATE_BITS / 8;
+constexpr std::size_t REFILL_BYTES = k::RANS_REFILL_BITS / 8;
+
+/// One lane's run: its initial state (RANS_STATE_LOWER_BOUND) and `refills`
+/// words. IFE frames it and never decodes it.
 std::vector<BYTE> lane_run(std::size_t refills) {
-    std::vector<BYTE> run(4 + 2 * refills, 0x5A);
-    ::Iris::File::store<std::uint32_t>(run.data(), 0x00010000);
+    std::vector<BYTE> run(STATE_BYTES + REFILL_BYTES * refills, 0x5A);
+    ::Iris::File::store<std::uint32_t>(run.data(), k::RANS_STATE_LOWER_BOUND);
     return run;
 }
 
 /// A VQ index stream as it lies in a file: LANES, LENGTHS[0], then one lane's
 /// run of `run` bytes, so a test can make the run malformed.
-std::vector<BYTE> one_lane(std::uint32_t run = 4 + 2) {
+std::vector<BYTE> one_lane(std::uint32_t run = STATE_BYTES + REFILL_BYTES) {
     std::vector<BYTE> s(1 + 4 + run, 0x5A);
     s[0] = 1;
     ::Iris::File::store<std::uint32_t>(s.data() + 1, run);
-    if (run >= 4) ::Iris::File::store<std::uint32_t>(s.data() + 5, 0x00010000);
+    if (run >= STATE_BYTES) ::Iris::File::store<std::uint32_t>(s.data() + 5, k::RANS_STATE_LOWER_BOUND);
     return s;
 }
 
@@ -378,19 +383,40 @@ void test_stream_with_no_lanes_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .stream = std::vector<BYTE>(1, 0)}), "declares 0 lanes"));
 }
 
-void test_lane_shorter_than_its_state_is_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .stream = one_lane(2)}), "shorter than its 4-byte initial state"));
+// RTM Cipher_01, Cipher_02
+/// The size of each lane the Parser slices from layer 0's tile 0 of @p f, or none when it refuses.
+std::vector<std::size_t> sliced_lane_sizes(const std::vector<BYTE>& f) {
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 0;
+    const ::Iris::Result sliced = parser.cipher_lanes(0, 0, lanes, count);
+    if (sliced.failed()) return {};
+    std::vector<std::size_t> sizes;
+    for (std::uint8_t l = 0; l < count; ++l) sizes.push_back(lanes[l].size());
+    return sizes;
 }
 
-void test_lane_with_a_partial_refill_is_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .stream = one_lane(4 + 3)}), "not a whole number of 16-bit refills"));
+// R-10.20.22 (RTM Cipher_01, Cipher_02): IFE frames a VQ index stream's lanes
+// and leaves what their bytes decode to, the rANS coder's rules among it, to
+// the stream's decoder, which reads the coder's parameters IFE names.
+void test_a_lane_shorter_than_a_coder_state_is_framed_and_left_to_its_decoder() {
+    constexpr auto RUN = static_cast<std::uint32_t>(STATE_BYTES - 1);
+    const auto f = slide({.codebook = true, .stream = one_lane(RUN)});
+    IFE_CHECK(validates(f));
+    IFE_CHECK(sliced_lane_sizes(f) == std::vector<std::size_t>{RUN});
+}
+
+void test_a_lane_with_a_partial_refill_is_framed_and_left_to_its_decoder() {
+    constexpr auto RUN = static_cast<std::uint32_t>(STATE_BYTES + REFILL_BYTES + 1);   // a byte past a whole word
+    const auto f = slide({.codebook = true, .stream = one_lane(RUN)});
+    IFE_CHECK(validates(f));
+    IFE_CHECK(sliced_lane_sizes(f) == std::vector<std::size_t>{RUN});
 }
 
 // RTM Cipher_01, Cipher_02
-// The three rules of ife-cipher-codebook and ife-cipher-vq-indices a reader
-// relies on: a NULL_TILE stream decodes as entry 0, so entry 0 corrects nothing;
-// SCALE multiplies only CODEBOOK_INT8 values; and a lane's state starts at 2^16
-// or above, the bound every refill keeps.
+// The two rules of ife-cipher-codebook a reader relies on: a NULL_TILE stream
+// decodes as entry 0, so entry 0 corrects nothing; and SCALE multiplies only
+// CODEBOOK_INT8 values.
 void test_a_codebook_whose_entry_0_is_not_zero_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .entry0 = 1}), "entry 0 holds 1 at byte 0"));
 }
@@ -401,10 +427,14 @@ void test_an_fp16_codebook_scaled_other_than_by_1_is_refused() {
                       "SCALE 0.5 where DTYPE 2 needs 1.0"));
 }
 
-void test_lane_whose_initial_state_is_below_2_16_is_refused() {
+// R-10.20.22 (RTM Cipher_01, Cipher_02): an initial state below the coder's
+// lower bound is the decoder's to refuse.
+void test_a_lane_whose_state_starts_below_the_coders_bound_is_framed_and_left_to_its_decoder() {
     std::vector<BYTE> stream = one_lane();
-    ::Iris::File::store<std::uint32_t>(stream.data() + 5, 0x0000FFFF);
-    IFE_CHECK(refused(slide({.codebook = true, .stream = stream}), "initial state 65535, below 2^16"));
+    ::Iris::File::store<std::uint32_t>(stream.data() + 5, k::RANS_STATE_LOWER_BOUND - 1);
+    const auto f = slide({.codebook = true, .stream = stream});
+    IFE_CHECK(validates(f));
+    IFE_CHECK(sliced_lane_sizes(f) == std::vector<std::size_t>{STATE_BYTES + REFILL_BYTES});
 }
 
 // ---- the Builder, appending to a slide already written (R-10.20.5) -------- //
@@ -586,17 +616,6 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     book.d = 24;
     book.values = narrow;
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "D 24 where its model's contract needs 48"));
-    const std::vector<BYTE> cut(2, 0);
-    const std::vector<std::span<const BYTE>> bad_lanes = {cut};
-    const std::vector<::Iris::File::CipherTileLanes> bad_tiles = {bad_lanes, {}};
-    book = codebook_info(bad_tiles);
-    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "shorter than its 4-byte initial state"));
-    std::vector<BYTE> low = lane_run(1);
-    ::Iris::File::store<std::uint32_t>(low.data(), 0x0000FFFF);
-    const std::vector<std::span<const BYTE>> low_lanes = {low};
-    const std::vector<::Iris::File::CipherTileLanes> low_tiles = {low_lanes, {}};
-    book = codebook_info(low_tiles);
-    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "tile 0 lane 0 has initial state 65535, below 2^16"));
     // A DTYPE no version defines.
     book = codebook_info(tiles);
     book.dtype = k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED;
@@ -609,7 +628,7 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     book = codebook_info(many_tiles);
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "tile 0 has 256 lanes; LANES is a u8"));
     // A stream longer than its entry's SIZE, a u24, can hold.
-    constexpr std::size_t REFILLS_PAST_A_U24 = 0xFFFFFF / 2;   // 2 bytes a refill, past SIZE's 24 bits with the framing
+    constexpr std::size_t REFILLS_PAST_A_U24 = 0xFFFFFF / REFILL_BYTES;   // past SIZE's 24 bits with the framing
     const std::vector<BYTE> long_lane = lane_run(REFILLS_PAST_A_U24);
     const std::vector<std::span<const BYTE>> long_lanes = {long_lane};
     const std::vector<::Iris::File::CipherTileLanes> long_tiles = {long_lanes, {}};
@@ -619,6 +638,27 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     IFE_CHECK(refused_by({{.firstLayer = 0, .lastLayer = 0, .model = ONNX},
                           {.firstLayer = 0, .lastLayer = 0, .model = ONNX}},
                          "entries[1]: serves layer 0, which entries[0] also serves"));
+}
+
+// R-10.20.22 (RTM Cipher_02): the Builder frames whatever lanes its caller
+// coded; a run shorter than a coder's state and a state below its bound are the
+// decoder's to refuse.
+void test_the_builder_frames_lanes_whatever_their_coder_state() {
+    const std::vector<BYTE> cut(STATE_BYTES - 1, 0);
+    std::vector<BYTE> low = lane_run(1);
+    ::Iris::File::store<std::uint32_t>(low.data(), k::RANS_STATE_LOWER_BOUND - 1);
+    const std::vector<std::span<const BYTE>> coded = {cut, low};
+    const std::vector<::Iris::File::CipherTileLanes> tiles = {coded, {}};
+    const auto book = codebook_info(tiles);
+    const std::vector<::Iris::File::CipherEntryInfo> entries = {{.model = ONNX, .codebook = &book}};
+    const auto a = appended("ife_cipher_tests_coder_free.iris", entries);
+    ::Iris::File::Parser parser;
+    IFE_CHECK(::Iris::File::create_parser({.filepath = a.path}, parser).succeeded());
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 0;
+    const ::Iris::Result sliced = parser.cipher_lanes(0, 0, lanes, count);
+    IFE_CHECK(sliced.succeeded() && count == 2);
+    IFE_CHECK(lanes[0].size() == cut.size() && lanes[1].size() == low.size());
 }
 
 void test_the_parser_hands_out_each_lane() {
@@ -958,16 +998,17 @@ int main() {
     test_a_stream_format_no_version_defines_is_refused();
     test_stream_size_disagreeing_with_its_lanes_is_refused();
     test_stream_with_no_lanes_is_refused();
-    test_lane_shorter_than_its_state_is_refused();
-    test_lane_with_a_partial_refill_is_refused();
+    test_a_lane_shorter_than_a_coder_state_is_framed_and_left_to_its_decoder();
+    test_a_lane_with_a_partial_refill_is_framed_and_left_to_its_decoder();
     test_a_codebook_whose_entry_0_is_not_zero_is_refused();
     test_an_fp16_codebook_scaled_other_than_by_1_is_refused();
-    test_lane_whose_initial_state_is_below_2_16_is_refused();
+    test_a_lane_whose_state_starts_below_the_coders_bound_is_framed_and_left_to_its_decoder();
     test_a_cipher_appended_in_place_validates();
     test_a_model_alone_appends_with_no_streams();
     test_a_builder_on_a_callers_memory_leaves_the_header_to_it();
     test_append_cipher_refuses_malformed_input_and_claims_nothing();
     test_append_cipher_returns_the_failure_with_its_code();
+    test_the_builder_frames_lanes_whatever_their_coder_state();
     test_the_parser_hands_out_each_lane();
     test_two_entries_each_serve_their_own_layers();
     test_a_slide_without_a_cipher_has_no_lanes();

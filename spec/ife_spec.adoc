@@ -1323,7 +1323,8 @@ include::{generated}/constants/cipher_streams.adoc[]
 
 Under CIPHER_STREAM_VQ_INDICES a stream holds one symbol for each cell of the
 tile: the number of the codebook entry the cell takes. The cells are numbered
-row by row from the upper left, so with latexmath:[W = L/4] cells in a row, cell _i_ is
+row by row from the upper left, so with latexmath:[W = L/4] cells in a row, _L_ the
+tile length, cell _i_ is
 the cell at column latexmath:[i \bmod W] and row latexmath:[\lfloor i / W \rfloor].
 
 The symbols are split into LANES interleaved lanes, so that a decoder can
@@ -1348,16 +1349,26 @@ stream is laid out as:
 ++++
 
 Each lane is coded with range asymmetric numeral systems (rANS) against row 0
-of the entropy tables in its entry (<<ife-cipher-entropy-tables>>). A lane
-decodes from one number _x_, its state, of 32 bits. Each cell takes its symbol
-from the low PRECISION bits of _x_ and shrinks _x_; when _x_ falls below
-latexmath:[2^{16}], the lane reads 16 more bits of its run into it.
+of the entropy tables in its entry (<<ife-cipher-entropy-tables>>), under the
+coder's parameters below, so that any rANS decoder configured with them reads
+the lane as this section defines. A lane decodes from one number _x_, its
+state, of RANS_STATE_BITS bits. Each cell takes its symbol from the low
+PRECISION bits of _x_ and shrinks _x_; when _x_ falls below
+RANS_STATE_LOWER_BOUND, the lane reads RANS_REFILL_BITS more bits of its run
+into it. Below, latexmath:[S] is RANS_STATE_BITS, latexmath:[B] is
+RANS_STATE_LOWER_BOUND and latexmath:[R] is RANS_REFILL_BITS; they hold
+latexmath:[B = 2^{S-R}], and PRECISION is at most both latexmath:[R] and
+latexmath:[S-R], so one word read after a cell restores latexmath:[x \ge B].
+
+include::{generated}/constants/cipher_rans.adoc[]
+
 
 * Row 0 of the tables *shall* have K symbols, the K of the codebook in the
   same entry (<<ife-cipher-codebook>>), and symbol _s_ is codebook entry _s_.
-* A lane's run *shall* be at least 4 bytes long, and its length less 4
-  *shall* be even, a whole number of 16-bit words. Its first 4 bytes are the
-  initial state _x_, a u32 of at least latexmath:[2^{16}]; reading continues at byte 4.
+* A lane's run *shall* be at least latexmath:[S/8] bytes long, and its length
+  less latexmath:[S/8] *shall* be a whole number of latexmath:[R/8]-byte words.
+  Its first latexmath:[S/8] bytes are the initial state _x_, a little-endian
+  integer of at least latexmath:[B]; reading continues after them.
 * For each cell of the lane, in order, with latexmath:[M = 2^{\mathrm{PRECISION}}] and
   latexmath:[f_s = f_{0,s}] the frequency of symbol _s_ in row 0, the decoder
   computes:
@@ -1369,19 +1380,23 @@ c_s &= \textstyle\sum_{t<s} f_t \\
 \mathit{slot} &= x \bmod M \\
 s &= \text{the symbol with } c_s \le \mathit{slot} < c_s + f_s \\
 x &\leftarrow f_s \left\lfloor x / M \right\rfloor + \mathit{slot} - c_s \\
-x &\leftarrow 2^{16} x + w \quad \text{if } x < 2^{16}
+x &\leftarrow 2^{R} x + w \quad \text{if } x < B
 \end{aligned}
 ++++
 +
-where _w_ is the run's next u16, which *shall* lie inside the run. The cell's
-codebook entry is _s_.
-* After its last cell every lane *shall* hold latexmath:[x = 2^{16}] with its
-  run read to the end, and a reader *shall* otherwise treat the stream as
-  corrupt.
+where _w_ is the run's next word, a little-endian integer of latexmath:[R/8]
+bytes, which *shall* lie inside the run. The cell's codebook entry is _s_.
+* After its last cell every lane *shall* hold latexmath:[x = B] with its run
+  read to the end, and a decoder *shall* otherwise treat the stream as corrupt.
+* A reader that does not decode the stream checks only its framing above
+  (LANES, LENGTHS and SIZE) and hands its lanes to a decoder as framed; the
+  rules of this list are the decoder's to check, since each needs the lane's
+  bytes decoded.
 
-NOTE: An encoder starts each lane at latexmath:[x = 2^{16}] and codes its cells
-last to first. Before coding _s_, if latexmath:[x \ge 2^{32-P} f_s] it emits
-latexmath:[x \bmod 2^{16}] as a u16 and sets latexmath:[x \leftarrow \lfloor x / 2^{16} \rfloor];
+NOTE: An encoder starts each lane at latexmath:[x = B] and codes its cells
+last to first. Before coding _s_, if latexmath:[x \ge 2^{R} (B / M) f_s] it emits
+latexmath:[x \bmod 2^{R}] as a word and sets latexmath:[x \leftarrow \lfloor x / 2^{R} \rfloor];
 it then sets latexmath:[x \leftarrow \lfloor x / f_s \rfloor M + c_s + (x \bmod f_s)].
 The run is the final state followed by the emitted words in the reverse of the
-order they were emitted, so a lane of _m_ cells is at most 4 + 2__m__ bytes.
+order they were emitted, so a lane of _m_ cells is at most
+latexmath:[S/8 + (R/8)\,m] bytes.

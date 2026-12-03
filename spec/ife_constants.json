@@ -424,5 +424,28 @@
         }
       }
     }
+  },
+  "// MARK: - CODER PARAMETERS": "The cipher streams' entropy coder, named so that any decoder configures itself from the specification.",
+  "cipher_rans": {
+    "description": "The parameters of the range asymmetric numeral system (rANS) that codes a cipher stream's lanes, named so that a decoder configures itself from them: any rANS decoder set to these values reads a lane as this specification defines it.",
+    "ife_version": {
+      "1.1": {
+        "RANS_STATE_BITS": {
+          "type": "u8",
+          "value": "32",
+          "description": "The width in bits of a lane's state x. A lane's run opens with its initial state, a little-endian integer of RANS_STATE_BITS / 8 bytes."
+        },
+        "RANS_STATE_LOWER_BOUND": {
+          "type": "u32",
+          "value": "0x00010000",
+          "description": "B, the bound the state is renormalised to, 2^(RANS_STATE_BITS - RANS_REFILL_BITS): between cells x lies in [B, 2^RANS_STATE_BITS). A lane's initial state is at least B, and after its last cell the lane holds exactly B."
+        },
+        "RANS_REFILL_BITS": {
+          "type": "u8",
+          "value": "16",
+          "description": "The width in bits of one renormalisation word: when x falls below RANS_STATE_LOWER_BOUND, the lane reads its run's next word, a little-endian integer of RANS_REFILL_BITS / 8 bytes, into the low bits of x. A table's PRECISION is at most RANS_REFILL_BITS and RANS_STATE_BITS - RANS_REFILL_BITS, so one word restores the bound."
+        }
+      }
+    }
   }
 }

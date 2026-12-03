@@ -1,15 +1,17 @@
 /**
  * @file IFE_CipherStreams.hpp
  * @brief The one reading of the codec cipher's payloads: a VQ index stream
- *        sliced into its rANS lanes (spec, Cipher Stream Offsets Array), a
+ *        sliced into its lanes (spec, Cipher Stream Offsets Array), a
  *        codebook checked as K x D values, and entropy tables sliced into their
  *        rows (spec, Cipher Codebook, Cipher Entropy Tables). Private.
  *
  * The validator checks with it, the Parser hands out lanes, values and rows
- * with it, and the Builder lays a stream down by its lane rule, so the three
+ * with it, and the Builder lays a stream down by its framing, so the three
  * agree on the layout by construction. IFE slices the payloads and never
- * decodes them: what a lane's bytes decode to is the codec's business
- * (CLAUDE.md, "Tile stream contents are not this library's business").
+ * decodes them: what a lane's bytes decode to, the rANS coder's own rules among
+ * it, is the decoder's business, which configures itself from the coder's
+ * parameters the specification names (R-10.20.22; CLAUDE.md, "Tile stream
+ * contents are not this library's business").
  */
 #ifndef IFE_CipherStreams_hpp
 #define IFE_CipherStreams_hpp
@@ -25,13 +27,6 @@
 
 namespace Iris::File::cipher_streams {
 
-/// A lane under the 32-bit state with 16-bit refills (decided 2026-12-02): a
-/// u32 initial state, then whole u16 refills.
-inline constexpr std::uint32_t RANS_STATE_BYTES  = 4;
-inline constexpr std::uint32_t RANS_REFILL_BYTES = 2;
-/// A lane's state never falls below 2^16 between cells, since each refill
-/// restores it, so its initial state is at least this (spec, VQ index streams).
-inline constexpr std::uint32_t RANS_STATE_LOWER_BOUND = 1u << 16;
 /// LANES is a u8, so a stream has at most this many lanes.
 inline constexpr std::uint32_t MAX_LANES = 255;
 /// The LANES byte that opens a VQ index stream.
@@ -49,6 +44,13 @@ inline constexpr std::uint32_t TABLE_FREQUENCY_BYTES    = 2;
 /// u16 of at least 1 (spec, Cipher Entropy Tables, conformance).
 inline constexpr std::uint64_t MIN_PRECISION = 1;
 inline constexpr std::uint64_t MAX_PRECISION = 16;
+// The couplings the specification states between the rANS coder's parameters
+// (VQ index streams): the bound is 2^(S - R), and a table's PRECISION fits both
+// R and S - R, so one word read after a cell restores the bound.
+static_assert(constants::RANS_STATE_LOWER_BOUND ==
+              std::uint64_t{1} << (constants::RANS_STATE_BITS - constants::RANS_REFILL_BITS));
+static_assert(MAX_PRECISION <= constants::RANS_REFILL_BITS &&
+              MAX_PRECISION <= constants::RANS_STATE_BITS - constants::RANS_REFILL_BITS);
 /// ROWS is a u16.
 inline constexpr std::uint64_t MAX_ROWS = 0xFFFF;
 /// A row codes at least this many symbols.
@@ -93,21 +95,6 @@ template <class FrequencyOf>
            std::to_string(precision) + " needs " + std::to_string(std::uint64_t{1} << precision);
 }
 
-// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
-/// Why @p run bytes cannot be one lane's run, or nullptr.
-[[nodiscard]] inline const char* lane_run_error(std::uint64_t run) noexcept {
-    if (run < RANS_STATE_BYTES) return "shorter than its 4-byte initial state";
-    if ((run - RANS_STATE_BYTES) % RANS_REFILL_BYTES != 0)
-        return "not a whole number of 16-bit refills after its 4-byte state";
-    return nullptr;
-}
-
-// RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
-/// Why a lane whose run starts with @p state cannot be decoded, or nullptr.
-[[nodiscard]] inline const char* lane_state_error(std::uint32_t state) noexcept {
-    return state < RANS_STATE_LOWER_BOUND ? "below 2^16" : nullptr;
-}
-
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
 /// Slice @p stream, a VQ index stream (LANES u8, LENGTHS u32 for each lane,
 /// then the runs), into its lanes. Sets @p count to LANES and writes each
@@ -131,22 +118,9 @@ template <class FrequencyOf>
     // The total first, in 64 bits (255 lanes of a u32 each cannot wrap it), so
     // no lane is sliced until every run is known to lie inside the stream.
     std::uint64_t needed = header;
-    for (std::uint32_t l = 0; l < lane_count; ++l) {
-        const std::uint32_t run = run_of(l);
-        if (const char* why = lane_run_error(run))
-            return "lane " + std::to_string(l) + " is " + std::to_string(run) + " bytes, " + why;
-        needed += run;
-    }
+    for (std::uint32_t l = 0; l < lane_count; ++l) needed += run_of(l);
     if (needed != stream.size())
         return "is " + std::to_string(stream.size()) + " bytes where its lanes need " + std::to_string(needed);
-    // Every run now lies inside the stream and holds its 4-byte state.
-    std::size_t state_at = static_cast<std::size_t>(header);
-    for (std::uint32_t l = 0; l < lane_count; ++l) {
-        const std::uint32_t state = ::Iris::File::load<std::uint32_t>(stream.data() + state_at);
-        if (const char* why = lane_state_error(state))
-            return "lane " + std::to_string(l) + " has initial state " + std::to_string(state) + ", " + why;
-        state_at += run_of(l);
-    }
     std::size_t at = static_cast<std::size_t>(header);
     for (std::uint32_t l = 0; l < lane_count && l < lanes.size(); ++l) {
         lanes[l] = stream.subspan(at, run_of(l));
