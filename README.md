@@ -7,6 +7,14 @@ This is the official implementation of the Iris File Extension specification, pa
 > a JSON specification that generates both the C++ serialization layer and the
 > specification document itself (LaTeX/HTML).
 
+> [!TIP]
+> **Smaller slides with the CIPHER block.** Version 1.1 adds the CIPHER block: a small network and a codebook of
+> corrections, trained on the slide's own tiles, that a viewer applies to each decoded tile. A slide stored as AV1
+> with its cipher is about 55 to 70 % smaller than the same slide as JPEG quality 90 and draws at that quality
+> (49.3 MB against 157.9 MB on a slide from NCI's Imaging Data Commons), as measured by the
+> [Iris Slide](https://github.com/Aptix-Bio/Iris-Slide.git) encoder. This repository serializes
+> and validates the block; Iris Slide trains and writes it.
+
 Example Iris slide files are hosted to test decoding are hosted at [the Iris-Example-Files repository](https://github.com/IrisDigitalPathology/Iris-Example-Files). 
 
 > [!CAUTION]
@@ -262,10 +270,8 @@ for (auto it = map.lower_bound(write_location); it != map.end(); ++it) {
 
 ### Recovering a Damaged File
 
-The recovery engine — the two-witness reconciliation that repairs a bit-flipped
-file — is **currently being rebuilt** against FastFHIR's census design (work
-items RB-4 to RB-9; `development/ARCHITECTURE.md`, §5). It is not present in
-this revision.
+The recovery engine, which reconciles two witnesses to repair a bit-flipped
+file, is **currently being rebuilt**. It is not present in this revision.
 `generate_file_map` above is the remaining advanced entry point; until the
 engine returns, a file `abstract_file_structure` refuses cannot be reopened
 in-process.
