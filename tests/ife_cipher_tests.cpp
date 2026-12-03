@@ -685,8 +685,19 @@ void test_a_slide_without_a_cipher_has_no_lanes() {
 // ---- the Parser's entries (spec: ife-cipher-entries) -------------------- //
 // R-10.20.16 (RTM Cipher_02).
 
-/// Whether @p row holds @p expected as little-endian u16 frequencies.
-bool holds(std::span<const BYTE> row, const std::vector<std::uint16_t>& expected) {
+// RTM Cipher_02
+/// What an entropy-table accessor's output holds before a call, so a refusal is seen to leave it.
+constexpr std::uint32_t UNTOUCHED_COUNT     = 0xFFFFFFFF;
+constexpr std::uint16_t UNTOUCHED_FREQUENCY = 0xFFFF;
+const BYTE              UNTOUCHED_BYTE      = 0;
+
+// RTM Cipher_02
+/// Whether row @p r of @p tables reads, and holds @p expected as little-endian u16 frequencies.
+bool holds(const ::Iris::File::CipherEntryView::EntropyTables& tables, std::uint16_t r,
+           const std::vector<std::uint16_t>& expected) {
+    std::span<const BYTE> row;
+    const ::Iris::Result read = tables.row(r, row);
+    if (read.failed()) return false;
     if (row.size() != 2 * expected.size()) return false;
     for (std::size_t s = 0; s < expected.size(); ++s)
         if (::Iris::File::load<std::uint16_t>(row.data() + 2 * s) != expected[s]) return false;
@@ -717,7 +728,7 @@ void test_the_parser_reads_the_entry_serving_a_layer() {
                   entry->codebook->dtype == k::CodebookDtypes::CODEBOOK_INT8 &&
                   entry->codebook->scale == 1.0f / 32.0f && same_bytes(entry->codebook->values, VALUES));
         IFE_CHECK(entry->entropyTables.has_value() && entry->entropyTables->precision == book.precision &&
-                  entry->entropyTables->rowCount == 1 && holds(entry->entropyTables->row(0), FREQUENCIES));
+                  entry->entropyTables->rowCount == 1 && holds(*entry->entropyTables, 0, FREQUENCIES));
         IFE_CHECK(entry->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
     }
     parser = {};
@@ -748,14 +759,33 @@ void test_the_parser_reads_each_row_at_its_own_length() {
     IFE_CHECK(entry && entry->entropyTables && entry->entropyTables->rowCount == 3);
     if (entry && entry->entropyTables && entry->entropyTables->rowCount == 3) {
         const auto& tables = *entry->entropyTables;
-        IFE_CHECK(holds(tables.row(0), {0x8000, 0x8000}));
-        IFE_CHECK(holds(tables.row(1), row1));
-        IFE_CHECK(holds(tables.row(2), row2));
+        IFE_CHECK(holds(tables, 0, {0x8000, 0x8000}));
+        IFE_CHECK(holds(tables, 1, row1));
+        IFE_CHECK(holds(tables, 2, row2));
         // Each row's own length, and each frequency, read in place.
-        IFE_CHECK(tables.symbols(1) == row1.size() && tables.symbols(2) == row2.size());
-        IFE_CHECK(tables.frequency(2, 0) == row2[0] && tables.frequency(2, 4) == row2[4]);
-        // Past the rows, or past a row's symbols, nothing.
-        IFE_CHECK(tables.row(3).empty() && tables.symbols(3) == 0 && tables.frequency(2, 5) == 0);
+        std::uint32_t symbols1 = 0, symbols2 = 0;
+        const ::Iris::Result counted1 = tables.symbols(1, symbols1);
+        const ::Iris::Result counted2 = tables.symbols(2, symbols2);
+        IFE_CHECK(counted1.succeeded() && symbols1 == row1.size());
+        IFE_CHECK(counted2.succeeded() && symbols2 == row2.size());
+        std::uint16_t first = 0, last = 0;
+        const ::Iris::Result read_first = tables.frequency(2, 0, first);
+        const ::Iris::Result read_last = tables.frequency(2, 4, last);
+        IFE_CHECK(read_first.succeeded() && first == row2[0]);
+        IFE_CHECK(read_last.succeeded() && last == row2[4]);
+        // Past the rows, or past a row's symbols, NO_SUCH_ROW naming the index, and the output untouched.
+        using ::Iris::File::FileError;
+        std::span<const BYTE> past_row{&UNTOUCHED_BYTE, 1};
+        std::uint32_t past_symbols = UNTOUCHED_COUNT;
+        std::uint16_t past_frequency = UNTOUCHED_FREQUENCY;
+        const ::Iris::Result row3 = tables.row(3, past_row);
+        const ::Iris::Result symbols3 = tables.symbols(3, past_symbols);
+        const ::Iris::Result symbol5 = tables.frequency(2, 5, past_frequency);
+        IFE_CHECK(row3.code_as<FileError>() == FileError::NO_SUCH_ROW && row3.message.find("row 3") != std::string::npos &&
+                  past_row.data() == &UNTOUCHED_BYTE);
+        IFE_CHECK(symbols3.code_as<FileError>() == FileError::NO_SUCH_ROW && past_symbols == UNTOUCHED_COUNT);
+        IFE_CHECK(symbol5.code_as<FileError>() == FileError::NO_SUCH_ROW && symbol5.message.find("symbol 5") != std::string::npos &&
+                  past_frequency == UNTOUCHED_FREQUENCY);
     }
 }
 
@@ -825,6 +855,77 @@ void test_a_codebook_breaking_its_layout_is_not_read() {
     IFE_CHECK(entry && entry->firstLayer == 7);   // written only on success
 }
 
+void test_a_slot_naming_a_block_of_another_kind_is_refused_naming_it() {
+    // R-10.20.21 (RTM Cipher_02): the Parser runs without validate_deep, so a
+    // slot that names a block of another kind is refused where it is read:
+    // CONFORMANCE, naming the slot, the block's offset and the check that failed.
+    Offset model_at = k::NULL_OFFSET, streams_at = k::NULL_OFFSET;
+    const auto f = slide({.codebook = true,
+                          .edit = [&model_at, &streams_at](std::vector<b::CipherEntry>& e, const Blocks& blocks) {
+                              e[0].ONNX_MODEL_OFFSET = model_at = blocks.codebook;
+                              e[0].STREAM_OFFSETS_OFFSET = streams_at = blocks.tables;
+                          }});
+    const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
+    std::optional<::Iris::File::CipherEntryView> entry = ::Iris::File::CipherEntryView{.firstLayer = 7};
+    const auto read = parser.cipher_entry(0, entry);
+    const bool entry_named = read.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::CONFORMANCE &&
+                             read.message.find("ONNX model at " + std::to_string(model_at) + " does not validate: ") !=
+                                 std::string::npos;
+    if (!entry_named) std::fprintf(stderr, "  cipher_entry: %s\n", read.message.c_str());
+    IFE_CHECK(entry_named);
+    IFE_CHECK(entry && entry->firstLayer == 7);   // written only on success
+    std::array<std::span<const BYTE>, 4> lanes{};
+    std::uint8_t count = 9;
+    const auto sliced = parser.cipher_lanes(0, 0, lanes, count);
+    const bool lanes_named = sliced.code_as<::Iris::File::FileError>() == ::Iris::File::FileError::CONFORMANCE &&
+                             sliced.message.find("the cipher stream offsets at " + std::to_string(streams_at) +
+                                                 " does not validate: ") != std::string::npos;
+    if (!lanes_named) std::fprintf(stderr, "  cipher_lanes: %s\n", sliced.message.c_str());
+    IFE_CHECK(lanes_named);
+    IFE_CHECK(count == 9);   // written only on success
+}
+
+// RTM Cipher_02
+/// A row count whose frequencies need 2^32 bytes: twice it passes a 32-bit `size_t`, the size the wasm32 build has.
+constexpr std::uint32_t SYMBOLS_PAST_A_32_BIT_SIZE = 0x80000000;
+
+void test_a_row_whose_length_passes_a_32_bit_size_is_refused() {
+    // R-10.20.21 (RTM Cipher_02): the lens measures a row in 64 bits, so a symbol
+    // count whose frequencies would wrap a 32-bit size is PAYLOAD_OVERRUN on every
+    // host, and no accessor reads past the payload.
+    std::array<BYTE, sizeof(std::uint32_t)> counts{};   // one row's u32 symbol count, and no frequencies
+    ::Iris::File::store<std::uint32_t>(counts.data(), SYMBOLS_PAST_A_32_BIT_SIZE);
+    const ::Iris::File::CipherEntryView::EntropyTables tables{.precision = 16, .rowCount = 1, .payload = counts};
+    using ::Iris::File::FileError;
+    std::span<const BYTE> row{&UNTOUCHED_BYTE, 1};
+    std::uint32_t symbols = UNTOUCHED_COUNT;
+    std::uint16_t frequency = UNTOUCHED_FREQUENCY;
+    const ::Iris::Result row0 = tables.row(0, row);
+    const ::Iris::Result symbols0 = tables.symbols(0, symbols);
+    IFE_CHECK(row0.code_as<FileError>() == FileError::PAYLOAD_OVERRUN && row.data() == &UNTOUCHED_BYTE);
+    IFE_CHECK(symbols0.code_as<FileError>() == FileError::PAYLOAD_OVERRUN && symbols == UNTOUCHED_COUNT);
+    // Last, since a lens that let the row through would read past the payload here.
+    const ::Iris::Result last = tables.frequency(0, SYMBOLS_PAST_A_32_BIT_SIZE - 1, frequency);
+    IFE_CHECK(last.code_as<FileError>() == FileError::PAYLOAD_OVERRUN && frequency == UNTOUCHED_FREQUENCY);
+}
+
+void test_a_row_whose_symbol_count_lies_past_the_payload_is_refused_naming_it() {
+    // R-10.20.21 (RTM Cipher_02): three rows declared over a payload holding the
+    // first row's count alone, so the second and third counts lie past it:
+    // PAYLOAD_OVERRUN naming the row, and the output untouched.
+    std::array<BYTE, sizeof(std::uint32_t)> counts{};   // row 0's u32 symbol count, and nothing after it
+    ::Iris::File::store<std::uint32_t>(counts.data(), 1);
+    const ::Iris::File::CipherEntryView::EntropyTables tables{.precision = 16, .rowCount = 3, .payload = counts};
+    using ::Iris::File::FileError;
+    std::uint32_t symbols = UNTOUCHED_COUNT;
+    std::span<const BYTE> row{&UNTOUCHED_BYTE, 1};
+    const ::Iris::Result symbols1 = tables.symbols(1, symbols);
+    const ::Iris::Result row2 = tables.row(2, row);
+    IFE_CHECK(symbols1.code_as<FileError>() == FileError::PAYLOAD_OVERRUN &&
+              symbols1.message.find("row 1's symbol count") != std::string::npos && symbols == UNTOUCHED_COUNT);
+    IFE_CHECK(row2.code_as<FileError>() == FileError::PAYLOAD_OVERRUN && row.data() == &UNTOUCHED_BYTE);
+}
+
 }  // namespace
 
 int main() {
@@ -879,6 +980,9 @@ int main() {
     test_a_newer_files_stream_format_is_left_to_its_decoder();
     test_lanes_of_a_stream_format_this_build_cannot_slice_are_refused_naming_it();
     test_a_1_0_cipher_is_reserved_and_names_no_entry();
+    test_a_slot_naming_a_block_of_another_kind_is_refused_naming_it();
+    test_a_row_whose_length_passes_a_32_bit_size_is_refused();
+    test_a_row_whose_symbol_count_lies_past_the_payload_is_refused_naming_it();
     if (g_failures == 0) std::printf("ife_cipher_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

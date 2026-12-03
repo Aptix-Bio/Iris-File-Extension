@@ -154,6 +154,9 @@ enum class FileError : std::uint32_t {
     // Result; R-9 moves the rest of the Builder onto them.
     BUILDER_FINALIZED,      ///< a write to a Builder after `finalize`
     ARENA_EXHAUSTED,        ///< the Builder's arena cannot hold a claim; reserve a larger capacity
+    // Added 2026-12-03 (R-10.20.21), when the entropy-table lens returned
+    // Results.
+    NO_SUCH_ROW,            ///< an entropy-table row, or a symbol of one, the block does not hold
 };
 
 /// Access to a mapped Iris file: the identity every file-level operation takes.
@@ -248,13 +251,16 @@ struct IFE_EXPORT CipherEntryView {
         /// Each row's u32 symbol count, then every row's u16 frequencies, each
         /// row its own length.
         std::span<const BYTE> payload;
-        /// Row @p r's symbol count, or 0 past `rowCount`.
-        [[nodiscard]] uint32_t symbols(uint16_t r) const noexcept;
-        /// Row @p r's frequencies, a little-endian u16 for each symbol; empty
-        /// past `rowCount`.
-        [[nodiscard]] std::span<const BYTE> row(uint16_t r) const noexcept;
-        /// Symbol @p s's frequency in row @p r, or 0 past the row or its symbols.
-        [[nodiscard]] uint16_t frequency(uint16_t r, uint32_t s) const noexcept;
+        /// Row @p r's symbol count, through @p count. NO_SUCH_ROW past
+        /// `rowCount`; PAYLOAD_OVERRUN where the payload is shorter than its
+        /// counts say, which a view the Parser handed out never is.
+        [[nodiscard]] Result symbols(uint16_t r, uint32_t& count) const noexcept;
+        /// Row @p r's frequencies, a little-endian u16 for each symbol, through
+        /// @p frequencies. Refuses as `symbols` does.
+        [[nodiscard]] Result row(uint16_t r, std::span<const BYTE>& frequencies) const noexcept;
+        /// Symbol @p s's frequency in row @p r, through @p value.
+        /// NO_SUCH_ROW past the rows or past the row's symbols.
+        [[nodiscard]] Result frequency(uint16_t r, uint32_t s, uint16_t& value) const noexcept;
     };
     uint16_t firstLayer = 0;   ///< the lowest-resolution layer the entry serves
     uint16_t lastLayer  = 0;   ///< the highest-resolution layer the entry serves

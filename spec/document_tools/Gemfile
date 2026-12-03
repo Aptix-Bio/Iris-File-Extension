@@ -1,4 +1,4 @@
-# The specification document's toolchain, run by spec/build_document.sh and
+# The specification document's toolchain, run by cmake/build_document.cmake and
 # pinned with every gem's checksum in Gemfile.lock. asciidoctor-pdf-mathjax
 # typesets the document's latexmath blocks in the PDF through MathJax, which
 # package.json pins beside it.

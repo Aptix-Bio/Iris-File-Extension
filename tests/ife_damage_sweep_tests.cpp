@@ -94,6 +94,30 @@ void check_abstraction(const Abstraction::File& file, Size file_size) {
         IFE_CHECK(inside(image.offset, image.byteSize, file_size));
 }
 
+// RTM Cipher_02
+/// Whether the first @p count of @p lanes lie inside @p f.
+bool lanes_inside(std::span<const std::span<const BYTE>> lanes, std::uint8_t count, const std::vector<BYTE>& f) {
+    for (std::uint8_t i = 0; i < count; ++i)
+        if (!inside(lanes[i], f)) return false;
+    return true;
+}
+
+// RTM Cipher_02
+/// Whether every block @p entry hands out lies inside @p f, each entropy-table
+/// row read through the lens, which refuses none of a served entry's rows.
+bool entry_inside(const CipherEntryView& entry, const std::vector<BYTE>& f) {
+    if (entry.model && !inside(entry.model->bytes, f)) return false;
+    if (entry.codebook && !inside(entry.codebook->values, f)) return false;
+    if (!entry.entropyTables) return true;
+    for (std::uint16_t r = 0; r < entry.entropyTables->rowCount; ++r) {
+        std::span<const BYTE> row;
+        const Result read = entry.entropyTables->row(r, row);
+        if (read.failed()) return false;
+        if (!inside(row, f)) return false;
+    }
+    return true;
+}
+
 /// Invariant 5: the Parser's handles over the same bytes. `valid` is whether
 /// validate_file_structure passed, which is the gate cipher_lanes answers to.
 void check_parser(const std::vector<BYTE>& f, bool valid) {
@@ -128,7 +152,7 @@ void check_parser(const std::vector<BYTE>& f, bool valid) {
             std::uint8_t count = 0;
             const Result read = parser.cipher_lanes(l, t, lanes, count);
             if (read.succeeded()) {
-                for (std::uint8_t i = 0; i < count; ++i) IFE_CHECK(inside(lanes[i], f));
+                IFE_CHECK(lanes_inside(lanes, count, f));
             } else if (valid) {
                 std::fprintf(stderr, "FAIL: the file validated, then layer %u, tile %u's lanes were refused: %s\n",
                              l, t, read.message.c_str());
@@ -140,11 +164,7 @@ void check_parser(const std::vector<BYTE>& f, bool valid) {
         std::optional<CipherEntryView> entry;
         const Result read = parser.cipher_entry(l, entry);
         if (read.succeeded() && entry) {
-            if (entry->model) IFE_CHECK(inside(entry->model->bytes, f));
-            if (entry->codebook) IFE_CHECK(inside(entry->codebook->values, f));
-            if (entry->entropyTables)
-                for (std::uint16_t r = 0; r < entry->entropyTables->rowCount; ++r)
-                    IFE_CHECK(inside(entry->entropyTables->row(r), f));
+            IFE_CHECK(entry_inside(*entry, f));
         } else if (read.failed() && valid) {
             std::fprintf(stderr, "FAIL: the file validated, then layer %u's cipher entry was refused: %s\n",
                          l, read.message.c_str());

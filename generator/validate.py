@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from typing import Any, Iterator
+from typing import Any, Iterator, TypeAlias
 
 from .model.layout import (
     _TYPE_WIDTH,
@@ -64,6 +64,10 @@ from .witness import witness
 # 0x5500 through 0x55FF. Tag 256 would be 0x5600 and would silently change the
 # prefix that makes the recovery scan's false-positive rate acceptable.
 MAX_RECOVERY_TAGS = 0x100
+
+# A JSON value as json.load returns it, the type of every node of a
+# specification document, so the walks below state their input instead of Any.
+Json: TypeAlias = dict[str, "Json"] | list["Json"] | str | int | float | bool | None
 
 def _entries(doc: dict[str, Any], key: str) -> dict[str, Any]:
     """Non-banner children of a mapping."""
@@ -145,7 +149,7 @@ _PROSE_KEYS = frozenset({"description", "reason", "requirement", "errata", "spec
 
 
 # RTM Doc_02
-def _change_problems(label: Any, number: int, change: Any, anchors: set[str] | None) -> list[str]:
+def _change_problems(label: Json, number: int, change: Json, anchors: set[str] | None) -> list[str]:
     """What is wrong with one change of a revision: its text, and the sections it modifies.
 
     `anchors` is None when the narrative was not supplied, and then a named
@@ -168,14 +172,14 @@ def _change_problems(label: Any, number: int, change: Any, anchors: set[str] | N
 
 
 # RTM Doc_03
-def _json_prose(name: str, document: Any) -> Iterator[tuple[str, str]]:
+def _json_prose(name: str, document: Json) -> Iterator[tuple[str, str]]:
     """Each string the published document renders as prose, with its path.
 
     The documents nest blocks, version groups, fields and members to no fixed
     depth, so the walk is a FIFO queue, breadth first: the pending nodes are
     data, and a deep document cannot exhaust the call stack.
     """
-    pending: deque[tuple[str, Any]] = deque([(name, document)])
+    pending: deque[tuple[str, Json]] = deque([(name, document)])
     while pending:
         path, value = pending.popleft()
         if isinstance(value, list):
@@ -191,8 +195,8 @@ def _json_prose(name: str, document: Any) -> Iterator[tuple[str, str]]:
 
 
 # RTM Doc_03
-def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
-                header_doc: dict[str, Any], narrative: str | None) -> list[str]:
+def _dated_text(fields_doc: dict[str, Json], constants_doc: dict[str, Json],
+                header_doc: dict[str, Json], narrative: str | None) -> list[str]:
     """Where the specification's text carries a date (D38).
 
     A decision's date, a change between drafts or an open question is
@@ -210,14 +214,17 @@ def _dated_text(fields_doc: dict[str, Any], constants_doc: dict[str, Any],
                          "development/ARCHITECTURE.md, and the specification states a date only as a "
                          "revision's ratification date (D38)")
 
-    for entry in header_doc.get("revisions", []):
+    revisions = header_doc.get("revisions")
+    for entry in (e for e in (revisions if isinstance(revisions, list) else []) if isinstance(e, dict)):
         label = entry.get("version")
-        if isinstance(entry.get("summary"), str):
-            note(f"revision {label!r} summary", entry["summary"])
-        for number, change in enumerate(entry.get("changes", []) if isinstance(entry.get("changes"), list)
-                                        else [], 1):
-            if isinstance(change, dict) and isinstance(change.get("text"), str):
-                note(f"revision {label!r} change {number}", change["text"])
+        summary = entry.get("summary")
+        if isinstance(summary, str):
+            note(f"revision {label!r} summary", summary)
+        changes = entry.get("changes")
+        for number, change in enumerate(changes if isinstance(changes, list) else [], 1):
+            text = change.get("text") if isinstance(change, dict) else None
+            if isinstance(text, str):
+                note(f"revision {label!r} change {number}", text)
 
     for name, document in (("ife_fields.json", fields_doc), ("ife_constants.json", constants_doc)):
         for where, text in _json_prose(name, document):

@@ -109,6 +109,46 @@ std::span<const BYTE> span_of(const ByteSpan& run) {
     return {run.data, static_cast<std::size_t>(run.size)};
 }
 
+// RTM Cipher_02
+/// Where a row of the entropy tables lies in their payload: its symbol count
+/// and the offset of its frequencies.
+struct RowPlace {
+    std::uint32_t symbols = 0;
+    std::size_t   at      = 0;
+};
+
+// RTM Cipher_02
+/// Row @p r's symbol count, read from the counts that open @p tables' payload.
+std::uint32_t row_symbols(const CipherEntryView::EntropyTables& tables, uint16_t r) {
+    const std::size_t at = std::size_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * r;
+    if (tables.payload.size() < at + cipher_streams::TABLE_SYMBOL_COUNT_BYTES)
+        throw Failure(FileError::PAYLOAD_OVERRUN, "IFE Parser: entropy-table row " + std::to_string(r) +
+                      "'s symbol count lies past the payload's " + std::to_string(tables.payload.size()) + " bytes");
+    return load<std::uint32_t>(tables.payload.data() + at);
+}
+
+// RTM Cipher_02
+/// Row @p r's place in @p tables: it follows the counts and every earlier
+/// row's frequencies. NO_SUCH_ROW past `rowCount`. The place is measured in 64
+/// bits, since a row of 2^31 or more u16 frequencies wraps a 32-bit `size_t`
+/// (the wasm32 build's) to a length the payload holds; 65,535 rows of 2^32 - 1
+/// symbols stay below 2^49.
+RowPlace row_place(const CipherEntryView::EntropyTables& tables, uint16_t r) {
+    if (r >= tables.rowCount)
+        throw Failure(FileError::NO_SUCH_ROW, "IFE Parser: the entropy tables hold " + std::to_string(tables.rowCount) +
+                      " rows; there is no row " + std::to_string(r));
+    std::uint64_t at = std::uint64_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * tables.rowCount;
+    for (uint16_t before = 0; before < r; ++before)
+        at += std::uint64_t{cipher_streams::TABLE_FREQUENCY_BYTES} * row_symbols(tables, before);
+    const std::uint32_t symbols = row_symbols(tables, r);
+    const std::uint64_t bytes = std::uint64_t{cipher_streams::TABLE_FREQUENCY_BYTES} * symbols;
+    const std::uint64_t size = tables.payload.size();
+    if (at > size || size - at < bytes)
+        throw Failure(FileError::PAYLOAD_OVERRUN, "IFE Parser: entropy-table row " + std::to_string(r) + "'s " +
+                      std::to_string(symbols) + " frequencies pass the payload's " + std::to_string(size) + " bytes");
+    return {.symbols = symbols, .at = static_cast<std::size_t>(at)};
+}
+
 }  // namespace
 
 // =====================================================================
@@ -116,32 +156,34 @@ std::span<const BYTE> span_of(const ByteSpan& run) {
 // =====================================================================
 
 // RTM Cipher_02
-uint32_t CipherEntryView::EntropyTables::symbols(uint16_t r) const noexcept
+Result CipherEntryView::EntropyTables::symbols(uint16_t r, uint32_t& count) const noexcept
 {
-    const std::size_t at = std::size_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * r;
-    if (r >= rowCount || payload.size() < at + cipher_streams::TABLE_SYMBOL_COUNT_BYTES) return 0;
-    return load<std::uint32_t>(payload.data() + at);
+    return boundary("EntropyTables::symbols", [this, r, &count] {
+        const RowPlace place = row_place(*this, r);
+        count = place.symbols;
+    });
 }
 
 // RTM Cipher_02
-std::span<const BYTE> CipherEntryView::EntropyTables::row(uint16_t r) const noexcept
+Result CipherEntryView::EntropyTables::row(uint16_t r, std::span<const BYTE>& frequencies) const noexcept
 {
-    if (r >= rowCount) return {};
-    // Row r follows every earlier row's frequencies, after the counts.
-    std::size_t at = std::size_t{cipher_streams::TABLE_SYMBOL_COUNT_BYTES} * rowCount;
-    for (uint16_t before = 0; before < r; ++before)
-        at += std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * symbols(before);
-    const std::size_t bytes = std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * symbols(r);
-    if (at > payload.size() || payload.size() - at < bytes) return {};
-    return payload.subspan(at, bytes);
+    return boundary("EntropyTables::row", [this, r, &frequencies] {
+        const RowPlace place = row_place(*this, r);
+        frequencies = payload.subspan(place.at, std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * place.symbols);
+    });
 }
 
 // RTM Cipher_02
-uint16_t CipherEntryView::EntropyTables::frequency(uint16_t r, uint32_t s) const noexcept
+Result CipherEntryView::EntropyTables::frequency(uint16_t r, uint32_t s, uint16_t& value) const noexcept
 {
-    const std::span<const BYTE> frequencies = row(r);
-    if (s >= frequencies.size() / cipher_streams::TABLE_FREQUENCY_BYTES) return 0;
-    return load<std::uint16_t>(frequencies.data() + std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * s);
+    return boundary("EntropyTables::frequency", [this, r, s, &value] {
+        const RowPlace place = row_place(*this, r);
+        if (s >= place.symbols)
+            throw Failure(FileError::NO_SUCH_ROW, "IFE Parser: entropy-table row " + std::to_string(r) + " holds " +
+                          std::to_string(place.symbols) + " symbols; there is no symbol " + std::to_string(s));
+        value = load<std::uint16_t>(payload.data() + place.at +
+                                        std::size_t{cipher_streams::TABLE_FREQUENCY_BYTES} * s);
+    });
 }
 
 // =====================================================================
