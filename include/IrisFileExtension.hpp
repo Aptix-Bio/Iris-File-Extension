@@ -138,7 +138,7 @@ enum class FileError : std::uint32_t {
     PAYLOAD_OVERRUN,        ///< a block's declared payload extends past the end of the file
     VALUE_TOO_WIDE,         ///< a value wider than its packed field; nothing was written
     UNRECOGNIZED_CHECK,     ///< a generated check this runtime does not know
-    BAD_TILE_ENTRY,         ///< a tile-offsets entry names bytes the file does not hold
+    BAD_TILE_ENTRY,         ///< a tile-offsets or cipher-stream-offsets entry names bytes the file does not hold, or a stream starting inside the file header
     BAD_ANNOTATION_GROUP,   ///< an annotation group names annotations that do not exist
     OUT_OF_MEMORY,          ///< an allocation failed: the diagnostic, or the structure being read
     // Added 2026-11-25 (R-8), when the read path stopped throwing across the
@@ -380,8 +380,9 @@ public:
     /// no cipher stream offsets, gives @p count 0, an expected outcome: every
     /// cell decodes as codebook entry 0. A stream with more lanes than
     /// @p lanes holds is OUTPUT_TOO_SMALL, naming the count; a layer or tile
-    /// the slide does not have is NO_SUCH_TILE. Outputs are written only on
-    /// success. A lane is handed out as framed: whether its run holds a state
+    /// the slide does not have is NO_SUCH_TILE; a stream starting inside the
+    /// file header, or one its entry has no place for, is BAD_TILE_ENTRY.
+    /// Outputs are written only on success. A lane is handed out as framed: whether its run holds a state
     /// and whole words the rANS decoder checks, under the specification's
     /// cipher_rans parameters.
     [[nodiscard]] Result cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
