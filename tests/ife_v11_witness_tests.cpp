@@ -39,6 +39,15 @@ using ::Iris::File::BYTE;
 namespace b = ::Iris::File::blocks;
 namespace k = ::Iris::File::constants;
 
+// RTM Cipher_02
+/// Whether symbol @p s of row @p r of @p tables reads, and is @p expected.
+bool frequency_is(const ::Iris::File::CipherEntryView::EntropyTables& tables, std::uint16_t r, std::uint32_t s,
+                  std::uint16_t expected) {
+    std::uint16_t value = 0;
+    const ::Iris::Result read = tables.frequency(r, s, value);
+    return read.succeeded() && value == expected;
+}
+
 // ---- the 1.1 witness: every 1.1 field present and correct ---------------- //
 void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expected& e) {
     BYTE* p = const_cast<BYTE*>(f.data());
@@ -139,8 +148,13 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
         IFE_CHECK(tables.precision == c.precision && tables.rowCount == c.rows.size());
         // Each row read in place, through the view's accessors, at its own length.
         for (std::uint16_t r = 0; r < c.rows.size() && r < tables.rowCount; ++r) {
-            IFE_CHECK(tables.symbols(r) == c.rows[r].size() && tables.row(r).size() == 2 * c.rows[r].size());
-            for (std::uint32_t s = 0; s < c.rows[r].size(); ++s) IFE_CHECK(tables.frequency(r, s) == c.rows[r][s]);
+            std::uint32_t symbols = 0;
+            std::span<const BYTE> row;
+            const ::Iris::Result counted = tables.symbols(r, symbols);
+            const ::Iris::Result read = tables.row(r, row);
+            IFE_CHECK(counted.succeeded() && symbols == c.rows[r].size());
+            IFE_CHECK(read.succeeded() && row.size() == 2 * c.rows[r].size());
+            for (std::uint32_t s = 0; s < c.rows[r].size(); ++s) IFE_CHECK(frequency_is(tables, r, s, c.rows[r][s]));
         }
         IFE_CHECK(view->streams == k::CipherStreams::CIPHER_STREAM_VQ_INDICES);
     }

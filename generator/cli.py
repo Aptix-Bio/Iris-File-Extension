@@ -5,7 +5,7 @@ the conformance layer) and the specification's generated tables from the
 committed spec JSON in `spec/`.
 
 The flags are a contract: CMake's configure step, Bazel's genrules,
-spec/build_document.sh and CI invoke exactly this command line. Do not change
+cmake/build_document.cmake and CI invoke exactly this command line. Do not change
 them without updating those callers and generator/README.md in the same
 change.
 

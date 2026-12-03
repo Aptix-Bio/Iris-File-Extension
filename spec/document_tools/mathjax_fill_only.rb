@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Loaded after asciidoctor-pdf-mathjax by spec/build_document.sh.
+# Loaded after asciidoctor-pdf-mathjax by cmake/build_document.cmake.
 #
 # MathJax wraps each equation's glyphs in <g stroke="currentColor"
 # stroke-width="0">. In SVG a zero stroke width paints no stroke, but prawn-svg
