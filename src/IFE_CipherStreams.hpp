@@ -144,39 +144,39 @@ template <class FrequencyOf>
 }
 
 // RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
-/// Why a codebook of @p dtype and @p scale, whose entry 0 is @p entry0, breaks
+/// Why a codebook of @p dtype and @p multiplier, whose entry 0 is @p entry0, breaks
 /// the specification, or an empty string. Entry 0 is what a NULL_TILE stream's
-/// cells take, so it is all zero; SCALE multiplies CODEBOOK_INT8 values alone,
-/// so any other DTYPE has SCALE 1.0 (spec, Cipher Codebook).
-[[nodiscard]] inline std::string codebook_values_error(constants::CodebookDtypes dtype, float scale,
+/// cells take, so it is all zero; MULTIPLIER multiplies CODEBOOK_INT8 values alone,
+/// so any other DTYPE has MULTIPLIER 1.0 (spec, Cipher Codebook).
+[[nodiscard]] inline std::string codebook_values_error(constants::CodebookDtypes dtype, float multiplier,
                                                        std::span<const BYTE> entry0) {
     for (std::size_t i = 0; i < entry0.size(); ++i)
         if (entry0[i] != 0)
             return "codebook entry 0 holds " + std::to_string(unsigned{entry0[i]}) + " at byte " +
                    std::to_string(i) + "; entry 0 is all zero";
-    if (dtype == constants::CodebookDtypes::CODEBOOK_INT8 || scale == 1.0f) return {};
+    if (dtype == constants::CodebookDtypes::CODEBOOK_INT8 || multiplier == 1.0f) return {};
     std::ostringstream text;
-    text << scale;
-    return "codebook SCALE " + text.str() + " where DTYPE " + std::to_string(static_cast<unsigned>(dtype)) +
+    text << multiplier;
+    return "codebook MULTIPLIER " + text.str() + " where DTYPE " + std::to_string(static_cast<unsigned>(dtype)) +
            " needs 1.0";
 }
 
 // RTM Cipher_01 (the validator, the Parser), Cipher_02 (the Builder)
-/// Why a codebook of @p K entries of @p D values of @p dtype, scaled by
-/// @p scale and stored as @p values, breaks the specification, or an empty
+/// Why a codebook of @p K entries of @p D values of @p dtype, multiplied by
+/// @p multiplier and stored as @p values, breaks the specification, or an empty
 /// string: a DTYPE this version defines, at least two entries of at least one
 /// value, K x D values stored, then codebook_values_error's rules. The
 /// validator and the Parser pass the block's fields and the Builder its
 /// caller's, so the three apply one rule.
 [[nodiscard]] inline std::string codebook_shape_error(std::uint64_t K, std::uint64_t D, constants::CodebookDtypes dtype,
-                                                      float scale, std::span<const BYTE> values) {
+                                                      float multiplier, std::span<const BYTE> values) {
     const std::uint64_t width = codebook_value_bytes(dtype);
     if (width == 0) return "codebook DTYPE " + std::to_string(static_cast<unsigned>(dtype)) + " is undefined";
     if (K < 2 || D < 1) return "codebook has K " + std::to_string(K) + " and D " + std::to_string(D);
     if (values.size() != K * D * width)
         return "codebook holds " + std::to_string(values.size()) + " bytes where K x D needs " +
                std::to_string(K * D * width);
-    return codebook_values_error(dtype, scale, values.first(static_cast<std::size_t>(D * width)));
+    return codebook_values_error(dtype, multiplier, values.first(static_cast<std::size_t>(D * width)));
 }
 
 // RTM Cipher_01 (the validator), Cipher_02 (the Parser)
@@ -187,7 +187,7 @@ template <class FrequencyOf>
     const std::string why =
         codebook_shape_error(book.k().value_or(0), book.d().value_or(0),
                              book.dtype().value_or(constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED),
-                             book.scale().value_or(0.0f), std::span<const BYTE>(values.data, values.size));
+                             book.multiplier().value_or(0.0f), std::span<const BYTE>(values.data, values.size));
     return why.empty() ? why : name + "'s " + why;
 }
 

@@ -1011,7 +1011,7 @@
             {
               "name": "DTYPE",
               "enum": "codebook_dtypes",
-              "description": "How each value is stored: a signed 8-bit integer multiplied by SCALE, or a 16-bit float.",
+              "description": "How each value is stored: a signed 8-bit integer multiplied by MULTIPLIER, or a 16-bit float.",
               "conformance": {
                 "level": "shall",
                 "clause": "ife-cipher-codebook",
@@ -1020,7 +1020,7 @@
               }
             },
             {
-              "name": "SCALE",
+              "name": "MULTIPLIER",
               "type": "f32",
               "description": "The multiplier that turns a stored 8-bit integer into the value it represents; 1.0 when DTYPE is not CODEBOOK_INT8."
             }

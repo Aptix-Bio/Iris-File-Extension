@@ -319,7 +319,7 @@ Result Parser_t::cipher_entry(uint32_t layer, std::optional<CipherEntryView>& en
                 .d      = book.d().value_or(0),
                 .role   = book.role().value_or(k::CodebookRoles::CODEBOOK_ROLE_UNDEFINED),
                 .dtype  = book.dtype().value_or(k::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED),
-                .scale  = book.scale().value_or(0.0f),
+                .multiplier = book.multiplier().value_or(0.0f),
                 .values = span_of(book.bytes())};
         }
         if (const b::CIPHER_ENTROPY_TABLES tables = served->entropy_tables_offset();

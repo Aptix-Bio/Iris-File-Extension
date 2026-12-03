@@ -111,7 +111,7 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
               std::memcmp(model.bytes().data, c.model.data(), c.model.size()) == 0);
 
     const auto book = cipher_entry.codebook_offset();
-    IFE_CHECK(book.k() == c.k && book.d() == c.d && book.scale() == c.scale);
+    IFE_CHECK(book.k() == c.k && book.d() == c.d && book.multiplier() == c.multiplier);
     IFE_CHECK(static_cast<std::uint8_t>(book.role().value_or(k::CodebookRoles{})) == c.role);
     IFE_CHECK(static_cast<std::uint8_t>(book.dtype().value_or(k::CodebookDtypes{})) == c.dtype);
     IFE_CHECK(book.bytes().size == std::size_t{c.k} * c.d);
@@ -141,7 +141,7 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
     if (view && view->model && view->codebook && view->entropyTables) {
         IFE_CHECK(view->firstLayer == 0 && view->lastLayer == 0);
         IFE_CHECK(view->model->bytes.data() == model.bytes().data && view->model->bytes.size() == c.model.size());
-        IFE_CHECK(view->codebook->k == c.k && view->codebook->d == c.d && view->codebook->scale == c.scale &&
+        IFE_CHECK(view->codebook->k == c.k && view->codebook->d == c.d && view->codebook->multiplier == c.multiplier &&
                   view->codebook->values.data() == book.bytes().data &&
                   view->codebook->values.size() == std::size_t{c.k} * c.d);
         const auto& tables = *view->entropyTables;
