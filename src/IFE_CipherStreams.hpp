@@ -18,6 +18,7 @@
 #include "IFE_Bytes.hpp"
 
 #include <cstdint>
+#include <sstream>
 #include <span>
 #include <string>
 
@@ -27,6 +28,9 @@ namespace Iris::File::cipher_streams {
 /// u32 initial state, then whole u16 refills.
 inline constexpr std::uint32_t RANS_STATE_BYTES  = 4;
 inline constexpr std::uint32_t RANS_REFILL_BYTES = 2;
+/// A lane's state never falls below 2^16 between cells, since each refill
+/// restores it, so its initial state is at least this (spec, VQ index streams).
+inline constexpr std::uint32_t RANS_STATE_LOWER_BOUND = 1u << 16;
 /// LANES is a u8, so a stream has at most this many lanes.
 inline constexpr std::uint32_t MAX_LANES = 255;
 /// Each lane's LENGTHS entry is a u32.
@@ -50,6 +54,11 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     if ((run - RANS_STATE_BYTES) % RANS_REFILL_BYTES != 0)
         return "not a whole number of 16-bit refills after its 4-byte state";
     return nullptr;
+}
+
+/// Why a lane whose run starts with @p state cannot be decoded, or nullptr.
+[[nodiscard]] inline const char* lane_state_error(std::uint32_t state) noexcept {
+    return state < RANS_STATE_LOWER_BOUND ? "below 2^16" : nullptr;
 }
 
 /// Slice @p stream, a VQ index stream (LANES u8, LENGTHS u32 for each lane,
@@ -82,6 +91,14 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     }
     if (needed != stream.size())
         return "is " + std::to_string(stream.size()) + " bytes where its lanes need " + std::to_string(needed);
+    // Every run now lies inside the stream and holds its 4-byte state.
+    std::size_t state_at = static_cast<std::size_t>(header);
+    for (std::uint32_t l = 0; l < lane_count; ++l) {
+        const std::uint32_t state = ::Iris::File::load<std::uint32_t>(stream.data() + state_at);
+        if (const char* why = lane_state_error(state))
+            return "lane " + std::to_string(l) + " has initial state " + std::to_string(state) + ", " + why;
+        state_at += run_of(l);
+    }
     std::size_t at = static_cast<std::size_t>(header);
     for (std::uint32_t l = 0; l < lane_count && l < lanes.size(); ++l) {
         lanes[l] = stream.subspan(at, run_of(l));
@@ -118,6 +135,20 @@ inline constexpr std::uint32_t RGB_CORRECTIONS_CELL_VALUES = 48;
     if (book.count() != K * D * width)
         return name + "'s codebook holds " + std::to_string(book.count()) + " bytes where K x D needs " +
                std::to_string(K * D * width);
+    // Entry 0 is what a NULL_TILE stream's cells take, so it corrects nothing.
+    const ByteSpan values = book.bytes();
+    for (std::uint64_t i = 0; i < D * width; ++i)
+        if (values.data[i] != 0)
+            return name + "'s codebook entry 0 holds " + std::to_string(unsigned{values.data[i]}) + " at byte " +
+                   std::to_string(i) + "; entry 0 is all zero";
+    // SCALE multiplies CODEBOOK_INT8 values alone; any other DTYPE stores its corrections as they are.
+    const float scale = book.scale().value_or(0.0f);
+    if (dtype != k::CodebookDtypes::CODEBOOK_INT8 && scale != 1.0f) {
+        std::ostringstream text;
+        text << scale;
+        return name + "'s codebook has SCALE " + text.str() + " where DTYPE " +
+               std::to_string(static_cast<unsigned>(dtype)) + " needs 1.0";
+    }
     return {};
 }
 

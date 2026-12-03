@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -399,6 +400,12 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
                std::to_string(expected);
     for (Size i = 0; i < Size{book->d} * width; ++i)
         if (book->values[i] != 0) return "codebook entry 0 is not all zero";
+    if (book->dtype != k::CodebookDtypes::CODEBOOK_INT8 && book->scale != 1.0f) {
+        std::ostringstream text;
+        text << book->scale;
+        return "codebook SCALE " + text.str() + " where DTYPE " + std::to_string(static_cast<unsigned>(book->dtype)) +
+               " needs 1.0";
+    }
     const Size rows = book->frequencies.size() / book->k;
     if (book->precision < 1 || book->precision > 16 || rows < 1 || rows > 0xFFFF ||
         book->frequencies.size() % book->k != 0)
@@ -425,6 +432,10 @@ std::string cipher_entry_error(const CipherEntryInfo& entry, std::vector<Size>& 
             if (const char* why = cs::lane_run_error(lanes[l].size()))
                 return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + " is " +
                        std::to_string(lanes[l].size()) + " bytes, " + why;
+            const std::uint32_t state = load<std::uint32_t>(lanes[l].data());
+            if (const char* why = cs::lane_state_error(state))
+                return "tile " + std::to_string(tile) + " lane " + std::to_string(l) + " has initial state " +
+                       std::to_string(state) + ", " + why;
             bytes += lanes[l].size();
         }
         if (bytes > 0xFFFFFF)
@@ -460,7 +471,8 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         throw std::invalid_argument("IFE Builder: append_cipher: " + why);
     };
     // Every check of the input precedes the claim, so refused input takes no
-    // space; only the arena's own reach past the u40 range is found after it.
+    // space. One check follows it: whether the claimed run ends inside the u40
+    // range, which depends on where the arena places the claim.
     if (infos.empty()) refuse("the cipher has no entries");
     std::vector<std::vector<Size>> stream_sizes(infos.size());
     for (Size i = 0; i < infos.size(); ++i) {

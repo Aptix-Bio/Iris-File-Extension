@@ -102,6 +102,9 @@ struct Cipher {
     Size tables_extra = 0;   ///< bytes past the rows, which COUNT must not carry
     int  rows_extra   = 0;   ///< added to ROWS past the rows written
     std::uint16_t stream_format = 1;   ///< the stream offsets' STREAM; 1 is CIPHER_STREAM_VQ_INDICES
+    BYTE entry0 = 0;   ///< entry 0's first byte, which the specification requires to be 0
+    k::CodebookDtypes dtype = k::CodebookDtypes::CODEBOOK_INT8;   ///< the codebook's DTYPE
+    float scale = 1.0f / 32.0f;   ///< the codebook's SCALE, 1.0 for any DTYPE but CODEBOOK_INT8
 };
 
 /// Writes the cipher's blocks, then its entries, then CIPHER, and returns CIPHER's offset.
@@ -111,10 +114,12 @@ Offset compose(const Builder& builder, const Cipher& c) {
     at.model = builder->append(b::CipherOnnxModelCreateInfo{
         .CONTRACT = k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS, .bytes = onnx.data(), .count = onnx.size()});
     if (c.codebook) {
-        const std::vector<BYTE> values(Size{2} * c.codebook_d + c.codebook_extra, 0);   // entry 0 all zero
+        const Size width = c.dtype == k::CodebookDtypes::CODEBOOK_FP16 ? 2 : 1;
+        std::vector<BYTE> values(Size{2} * c.codebook_d * width + c.codebook_extra, 0);   // entry 0 all zero
+        values[0] = c.entry0;
         at.codebook = builder->append(b::CipherCodebookCreateInfo{
             .K = 2, .D = c.codebook_d, .ROLE = k::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL,
-            .DTYPE = k::CodebookDtypes::CODEBOOK_INT8, .SCALE = 1.0f / 32.0f,
+            .DTYPE = c.dtype, .SCALE = c.scale,
             .bytes = values.data(), .count = values.size()});
         // The tables: each row's symbol count, then every row's frequencies.
         std::vector<std::vector<std::uint16_t>> table = {c.frequencies};
@@ -378,6 +383,26 @@ void test_lane_with_a_partial_refill_is_refused() {
     IFE_CHECK(refused(slide({.codebook = true, .stream = one_lane(4 + 3)}), "not a whole number of 16-bit refills"));
 }
 
+// The three rules of ife-cipher-codebook and ife-cipher-vq-indices a reader
+// relies on: a NULL_TILE stream decodes as entry 0, so entry 0 corrects nothing;
+// SCALE multiplies only CODEBOOK_INT8 values; and a lane's state starts at 2^16
+// or above, the bound every refill keeps.
+void test_a_codebook_whose_entry_0_is_not_zero_is_refused() {
+    IFE_CHECK(refused(slide({.codebook = true, .entry0 = 1}), "entry 0 holds 1 at byte 0"));
+}
+
+void test_an_fp16_codebook_scaled_other_than_by_1_is_refused() {
+    IFE_CHECK(validates(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .scale = 1.0f})));
+    IFE_CHECK(refused(slide({.codebook = true, .dtype = k::CodebookDtypes::CODEBOOK_FP16, .scale = 0.5f}),
+                      "SCALE 0.5 where DTYPE 2 needs 1.0"));
+}
+
+void test_lane_whose_initial_state_is_below_2_16_is_refused() {
+    std::vector<BYTE> stream = one_lane();
+    ::Iris::File::store<std::uint32_t>(stream.data() + 5, 0x0000FFFF);
+    IFE_CHECK(refused(slide({.codebook = true, .stream = stream}), "initial state 65535, below 2^16"));
+}
+
 // ---- the Builder, appending to a slide already written (R-10.20.5) -------- //
 // RTM Cipher_02, with the Parser's lanes and entries below.
 
@@ -514,6 +539,11 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     book.values = nonzero;
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "codebook entry 0 is not all zero"));
     book = codebook_info(tiles);
+    const std::vector<BYTE> wide(Size{2} * 48 * 2, 0);
+    book.dtype = k::CodebookDtypes::CODEBOOK_FP16;
+    book.values = wide;
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "SCALE 0.03125 where DTYPE 2 needs 1.0"));
+    book = codebook_info(tiles);
     const std::vector<std::uint16_t> three = {0x8000, 0x4000, 0x4000};
     book.frequencies = three;
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "frequencies"));
@@ -527,6 +557,12 @@ void test_append_cipher_refuses_malformed_input_and_claims_nothing() {
     const std::vector<::Iris::File::CipherTileLanes> bad_tiles = {bad_lanes, {}};
     book = codebook_info(bad_tiles);
     IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "shorter than its 4-byte initial state"));
+    std::vector<BYTE> low = lane_run(1);
+    ::Iris::File::store<std::uint32_t>(low.data(), 0x0000FFFF);
+    const std::vector<std::span<const BYTE>> low_lanes = {low};
+    const std::vector<::Iris::File::CipherTileLanes> low_tiles = {low_lanes, {}};
+    book = codebook_info(low_tiles);
+    IFE_CHECK(refused_by({{.model = ONNX, .codebook = &book}}, "tile 0 lane 0 has initial state 65535, below 2^16"));
 }
 
 void test_the_parser_hands_out_each_lane() {
@@ -748,6 +784,9 @@ int main() {
     test_stream_with_no_lanes_is_refused();
     test_lane_shorter_than_its_state_is_refused();
     test_lane_with_a_partial_refill_is_refused();
+    test_a_codebook_whose_entry_0_is_not_zero_is_refused();
+    test_an_fp16_codebook_scaled_other_than_by_1_is_refused();
+    test_lane_whose_initial_state_is_below_2_16_is_refused();
     test_a_cipher_appended_in_place_validates();
     test_a_model_alone_appends_with_no_streams();
     test_a_builder_on_a_callers_memory_leaves_the_header_to_it();
