@@ -917,7 +917,8 @@ void test_a_1_0_file_carrying_the_reserved_header_alone_is_refused() {
     // header alone, VALIDATION and RECOVERY. Read as the array it now is, such a
     // block has no array header, so a 1.0 file that carries one fails validation
     // (spec, Codec Cipher).
-    constexpr Size RESERVED_HEADER = b::CIPHER::offset::RECOVERY + sizeof(std::uint16_t);   // 10 bytes
+    // The universal header ends where the array header's STRIDE begins: 10 bytes.
+    constexpr Size RESERVED_HEADER = b::CIPHER::offset::STRIDE;
     const Builder builder = pyramid_builder({1});
     const Offset  at      = builder->claim(RESERVED_HEADER);
     ::Iris::File::store<std::uint64_t>(builder->base() + at + b::CIPHER::offset::VALIDATION, at);
