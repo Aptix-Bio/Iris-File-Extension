@@ -16,13 +16,12 @@
  * frozen when that version ratifies, and the newest one doubles as the
  * feature corpus while its version is still draft.
  *
- * One block cannot be here. CIPHER is reachable only when TILE_TABLE.ENCODING
- * is TILE_ENCODING_IRIS (spec 2.3.2), which is reserved and unused, so a
- * witness carrying it would have to claim an encoding no encoder produces.
- * `--cipher` emits that file separately instead: same layout, IRIS encoding,
- * a CIPHER block present. The block is a bare universal header by design --
- * "encoders write nothing beyond the universal header and readers ignore its
- * contents" -- so nothing about its payload is invented.
+ * That includes the codec cipher, which 1.1 lets any tile encoding carry: one
+ * entry over the one layer with every slot filled, the blocks written back to
+ * back and their run recorded in the summary, and the tiles' cipher streams
+ * after the run, as a cipher added to a slide already written places them.
+ * Its values come from ife_v11_fixture.hpp, which the witness test reads
+ * back, so the bytes and the assertions have one source.
  *
  * The tile frame is the reason the file is laid out the way it is. A frame is
  * addressed *backward* from the byte the tile-offsets entry names: its
@@ -33,9 +32,10 @@
  *
  * Content is deliberately small: this is structural evidence, not a picture.
  *
- * Usage: ife_corpus_writer_11 <output-path> [--cipher]
+ * Usage: ife_corpus_writer_11 <output-path>
  */
 #include "IFE_Blocks.hpp"
+#include "ife_v11_fixture.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -70,12 +70,9 @@ constexpr std::uint32_t GROUP_MEMBERS[] = {1, 2};
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <output-path> [--cipher]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <output-path>\n", argv[0]);
         return 2;
     }
-    // The cipher variant: TILE_ENCODING_IRIS and a CIPHER block, which the
-    // conformant JPEG witness cannot carry. Everything else is identical.
-    const bool with_cipher = (argc > 2 && std::string(argv[2]) == "--cipher");
 
     // ---- semantic content -------------------------------------------------- //
     // Z_PLANES > 1 and a non-256 TILE_LENGTH are the 1.1 optional values that
@@ -196,9 +193,61 @@ int main(int argc, char** argv) {
     b::ImagesCreateInfo images_info{.entries = images};
     const Offset images_at = place(b::size_of(images_info));
 
-    // Reachable only under TILE_ENCODING_IRIS (spec 2.3.2), hence the variant.
-    const Offset cipher_at = with_cipher ? place(b::CIPHER::header_size)
-                                         : k::NULL_OFFSET;
+    // ---- the codec cipher ---------------------------------------------- //
+    // The run: CIPHER, its entries, the model, the codebook, the tables and the
+    // stream offsets, back to back, so the summary's pair spans them.
+    const v11_fixture::CipherSpec cs = v11_fixture::expectations().cipher;
+    const b::CipherOnnxModelCreateInfo model_info{
+        .CONTRACT = static_cast<k::ModelContracts>(cs.contract),
+        .bytes    = reinterpret_cast<const BYTE*>(cs.model.data()),
+        .count    = cs.model.size()};
+    std::vector<BYTE> book_values(Size{cs.k} * cs.d);
+    for (std::uint32_t e = 0; e < cs.k; ++e)
+        for (std::uint32_t v = 0; v < cs.d; ++v)
+            book_values[Size{e} * cs.d + v] = static_cast<BYTE>(v11_fixture::codebook_value(e, v));
+    const b::CipherCodebookCreateInfo book_info{
+        .K = cs.k, .D = cs.d, .ROLE = static_cast<k::CodebookRoles>(cs.role),
+        .DTYPE = static_cast<k::CodebookDtypes>(cs.dtype), .MULTIPLIER = cs.multiplier,
+        .bytes = book_values.data(), .count = book_values.size()};
+    // The tables' payload: each row's symbol count, then every row's frequencies.
+    std::vector<BYTE> table_bytes;
+    for (const auto& row : cs.rows) {
+        BYTE count[4];
+        ::Iris::File::store<std::uint32_t>(count, static_cast<std::uint32_t>(row.size()));
+        table_bytes.insert(table_bytes.end(), count, count + 4);
+    }
+    for (const auto& row : cs.rows)
+        for (const std::uint16_t f : row) {
+            BYTE frequency[2];
+            ::Iris::File::store<std::uint16_t>(frequency, f);
+            table_bytes.insert(table_bytes.end(), frequency, frequency + 2);
+        }
+    const b::CipherEntropyTablesCreateInfo tables_info{
+        .PRECISION = cs.precision, .ROWS = static_cast<std::uint16_t>(cs.rows.size()),
+        .bytes = table_bytes.data(), .count = table_bytes.size()};
+    std::vector<b::CipherEntry> cipher_entries(1);
+    const b::CipherEntriesCreateInfo entries_info{.entries = cipher_entries};
+    std::vector<b::CipherStreamOffsetEntry> stream_entries(tile_count, {.OFFSET = k::NULL_TILE, .SIZE = 0});
+    const b::CipherStreamOffsetsCreateInfo streams_info{
+        .STREAM = static_cast<k::CipherStreams>(cs.stream_format), .entries = stream_entries};
+
+    const Offset cipher_at  = place(b::CIPHER::header_size);
+    const Offset entries_at = place(b::size_of(entries_info));
+    const Offset model_at   = place(b::size_of(model_info));
+    const Offset book_at    = place(b::size_of(book_info));
+    const Offset tables_at  = place(b::size_of(tables_info));
+    const Offset streams_at = place(b::size_of(streams_info));
+    const Size   run_size   = at - cipher_at;
+    cipher_entries[0] = {.FIRST_LAYER = 0, .LAST_LAYER = 0, .ONNX_MODEL_OFFSET = model_at,
+                         .CODEBOOK_OFFSET = book_at, .ENTROPY_TABLES_OFFSET = tables_at,
+                         .STREAM_OFFSETS_OFFSET = streams_at};
+    // Each tile's VQ index stream: LANES, a u32 length for each lane, the runs.
+    for (std::size_t t = 0; t < cs.lanes.size(); ++t) {
+        if (cs.lanes[t].empty()) continue;   // omitted: every cell takes entry 0
+        Size bytes = 1 + 4 * cs.lanes[t].size();
+        for (const auto& run : cs.lanes[t]) bytes += run.size();
+        stream_entries[t] = {.OFFSET = place(bytes), .SIZE = static_cast<std::uint32_t>(bytes)};
+    }
 
     // ---- framed tile streams ----------------------------------------------- //
     // Each tile gets its 11-byte frame reserved immediately before its stream.
@@ -239,9 +288,7 @@ int main(int argc, char** argv) {
     wrote("LAYER_EXTENTS", b::store(p, extents_at, extents_info));
     wrote("TILE_OFFSETS",  b::store(p, tiles_at, tiles_info));
     wrote("TILE_TABLE",    b::store(p, table_at, b::TileTableCreateInfo{
-        .ENCODING             = with_cipher
-                                    ? k::TileEncodings::TILE_ENCODING_IRIS
-                                    : k::TileEncodings::TILE_ENCODING_JPEG,
+        .ENCODING             = k::TileEncodings::TILE_ENCODING_JPEG,
         .FORMAT               = k::PixelFormats::FORMAT_R8G8B8A8,
         .CIPHER_OFFSET        = cipher_at,
         .TILE_OFFSETS_OFFSET  = tiles_at,
@@ -276,8 +323,25 @@ int main(int argc, char** argv) {
     std::memcpy(payload + image_label.size(), image_stream.data(), image_stream.size());
     wrote("IMAGES", b::store(p, images_at, images_info));
 
-    if (with_cipher)
-        wrote("CIPHER", b::store(p, cipher_at, b::CipherCreateInfo{}));
+    wrote("CIPHER", b::store(p, cipher_at, b::CipherCreateInfo{.ENTRIES_OFFSET = entries_at}));
+    wrote("CIPHER_ENTRIES", b::store(p, entries_at, entries_info));
+    wrote("CIPHER_ONNX_MODEL", b::store(p, model_at, model_info));
+    wrote("CIPHER_CODEBOOK", b::store(p, book_at, book_info));
+    wrote("CIPHER_ENTROPY_TABLES", b::store(p, tables_at, tables_info));
+    wrote("CIPHER_STREAM_OFFSETS", b::store(p, streams_at, streams_info));
+    for (std::size_t t = 0; t < cs.lanes.size(); ++t) {
+        if (cs.lanes[t].empty()) continue;
+        BYTE* out = p + stream_entries[t].OFFSET;
+        *out++ = static_cast<BYTE>(cs.lanes[t].size());
+        for (const auto& run : cs.lanes[t]) {
+            ::Iris::File::store<std::uint32_t>(out, static_cast<std::uint32_t>(run.size()));
+            out += 4;
+        }
+        for (const auto& run : cs.lanes[t]) {
+            std::memcpy(out, run.data(), run.size());
+            out += run.size();
+        }
+    }
 
     wrote("METADATA", b::store(p, meta_at, b::MetadataCreateInfo{
         .CODEC_MAJOR        = 1,
@@ -305,7 +369,9 @@ int main(int argc, char** argv) {
         .METADATA_OFFSET      = meta_at,
         .METADATA_SIZE        = extent(b::METADATA{p, meta_at, file_size, b::VERSION_WRITTEN}),
         .ICC_PROFILE_OFFSET   = icc_at,
-        .ICC_PROFILE_SIZE     = extent(b::ICC_PROFILE{p, icc_at, file_size, b::VERSION_WRITTEN})}));
+        .ICC_PROFILE_SIZE     = extent(b::ICC_PROFILE{p, icc_at, file_size, b::VERSION_WRITTEN}),
+        .CIPHER_RUN_OFFSET    = cipher_at,
+        .CIPHER_RUN_SIZE      = run_size}));
 
     wrote("FILE_HEADER", b::store(p, header_at, b::FileHeaderCreateInfo{
         .FILE_SIZE         = file_size,

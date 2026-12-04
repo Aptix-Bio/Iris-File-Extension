@@ -7,6 +7,14 @@ This is the official implementation of the Iris File Extension specification, pa
 > a JSON specification that generates both the C++ serialization layer and the
 > specification document itself (LaTeX/HTML).
 
+> [!TIP]
+> **Smaller slides with the CIPHER block.** Version 1.1, still a draft, adds the CIPHER block: a small network and
+> a codebook of corrections, trained on the slide's own tiles, that a viewer applies to each decoded tile. Measured
+> with the [Iris Slide](https://github.com/Aptix-Bio/Iris-Slide) encoder, a slide stored as AV1 with its cipher was
+> about 55 to 70 % smaller than the same slide as JPEG quality 90 and drew at that quality (49.3 MB against
+> 157.9 MB on a slide from NCI's Imaging Data Commons); the saving depends on the slide. This repository serializes
+> and validates the block; Iris Slide trains and writes it.
+
 Example Iris slide files are hosted to test decoding are hosted at [the Iris-Example-Files repository](https://github.com/IrisDigitalPathology/Iris-Example-Files). 
 
 > [!CAUTION]
@@ -25,7 +33,7 @@ Incorporating the Iris File Extension into your code base is simple; Additional 
 
 No release has been tagged yet, so build from source for now. Once one is, pre-compiled binaries will be published under the **releases tab** for Linux (x86-64 and arm64), macOS (universal) and Windows (x64): each archive carries the shared and static libraries, the public headers, and the CMake package configuration that `find_package(IrisFileExtension)` resolves, pinned by SHA-256 in the release's `SHA256SUMS`, with the specification as PDF and HTML and the generated C++ layer as `IrisFileExtension-<version>-generated-source.tar.gz`. Python and JavaScript access to slides is provided today by the [Iris Slide Community Module](https://github.com/Aptix-Bio/Iris-Slide.git), which consumes this repository for slide file serialization.
 
-The C++ block layer is generated from `spec/*.json` by `generate_IFE.py`, which a CMake configure runs into the build directory (`<build>/generated_source/`); it needs only Python 3's standard library. Nothing generated is committed: run `python3 generate_IFE.py --help` for the flags, or take the generated layer from a release.
+The C++ block layer is generated from `spec/*.json` by `generate_IFE.py`, which a CMake configure runs into the build directory (`<build>/generated_source/`); it needs only Python 3.10 or later and its standard library. Nothing generated is committed: run `python3 generate_IFE.py --help` for the flags, or take the generated layer from a release.
 
 ### Non-CMake Project
 If you are **NOT** using CMake to build your project, you should still use CMake to generate the Iris File Extension library.
@@ -262,10 +270,8 @@ for (auto it = map.lower_bound(write_location); it != map.end(); ++it) {
 
 ### Recovering a Damaged File
 
-The recovery engine — the two-witness reconciliation that repairs a bit-flipped
-file — is **currently being rebuilt** against FastFHIR's census design (work
-items RB-4 to RB-9; `development/ARCHITECTURE.md`, §5). It is not present in
-this revision.
+The recovery engine, which reconciles two witnesses to repair a bit-flipped
+file, is **currently being rebuilt**. It is not present in this revision.
 `generate_file_map` above is the remaining advanced entry point; until the
 engine returns, a file `abstract_file_structure` refuses cannot be reopened
 in-process.

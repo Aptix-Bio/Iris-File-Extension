@@ -207,6 +207,9 @@ bool is_byte_array(MapEntryType __t) {
         case Abstraction::MAP_ENTRY_ANNOTATION_BYTES:
         case Abstraction::MAP_ENTRY_ANNOTATION_GROUP_BYTES:
         case Abstraction::MAP_ENTRY_CLINICAL_METADATA:
+        case Abstraction::MAP_ENTRY_CIPHER_ONNX_MODEL:
+        case Abstraction::MAP_ENTRY_CIPHER_CODEBOOK:
+        case Abstraction::MAP_ENTRY_CIPHER_ENTROPY_TABLES:
             return true;
         default:
             return false;

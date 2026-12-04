@@ -51,7 +51,11 @@ name: CI
 on:
   push:
     branches: [main, 'spec/**']
+  # CI-4.5, PIPELINE rule 19 (RTM Pipeline_05): a draft pull request spends
+  # no runner time: every job below skips a draft, and marking the pull
+  # request ready for review starts its first run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # CI-4.2 (RTM Pipeline_04): every grant is made per job, so a compromised step's token is limited
 # to reading the repository.
@@ -59,6 +63,7 @@ permissions: {}
 
 jobs:
   spec:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: spec documents and drift
@@ -76,6 +81,14 @@ jobs:
         run: cmake -P cmake/workflow_pins.cmake
       - name: The pins lint reports exactly its planted problems
         run: cmake -P cmake/tests/workflow_pins_test.cmake
+      # PIPELINE rule 18 (RTM Pipeline_05): the document's toolchain install names
+      # a missing argument, lockfile, Bundler or npm before it installs anything.
+      - name: The document toolchain install refuses what it lacks, naming it
+        run: cmake -P cmake/tests/document_toolchain_test.cmake
+      # RTM Doc_01: the three gates fail a rendered document for each fault
+      # Asciidoctor exits 0 through.
+      - name: The document gates fail each fault, naming it
+        run: cmake -P cmake/tests/document_gates_test.cmake
       # CI-3: review.yml runs under pull_request_target with the model key;
       # this fails a change that would let it check out or run a pull
       # request's code, widen a job's token, or move a secret.
@@ -105,6 +118,7 @@ jobs:
         run: python3 tools/portability_lint.py
 
   tests:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: build and test (${{ matrix.compiler }})
@@ -165,6 +179,7 @@ jobs:
       - run: ctest --test-dir build -C Release --output-on-failure
 
   bazel:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: bazel build and test (${{ matrix.os }})
@@ -217,6 +232,7 @@ jobs:
         run: bazel test //... --test_output=errors --verbose_failures --action_env=PATH
 
   downstream:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: Iris-Slide builds against this branch
@@ -263,6 +279,7 @@ jobs:
         run: cmake -DCHANGE="$GITHUB_WORKSPACE" -DBASE="$GITHUB_WORKSPACE/downstream-base" -P "$GITHUB_WORKSPACE/cmake/downstream_iris_slide.cmake"
 
   sanitizers:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: address and undefined behaviour
@@ -290,6 +307,7 @@ jobs:
       - run: ctest --test-dir build-asan --output-on-failure
 
   document:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: specification document
@@ -299,18 +317,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The document's gems and MathJax are pinned with their checksums in
+      # spec/document_tools, which cmake/build_document.cmake installs; these steps
+      # give it Ruby, the Bundler that Gemfile.lock records, and Node.
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '3.3'
           bundler-cache: false
-      - run: gem install asciidoctor asciidoctor-pdf
+          working-directory: spec/document_tools
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      # PIPELINE rule 18 (RTM Pipeline_05): the gems and MathJax that
+      # cmake/document_toolchain.cmake installs into .deps/document, restored by
+      # the lockfiles and the Ruby they built under, so a run fetches them only
+      # when a lockfile changes; a partial hit by the prefix leaves the install
+      # to update what the lockfiles moved. Saved by its own step after the
+      # build, below.
+      - id: document-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/document
+          key: document-ruby-3.3-${{ hashFiles('spec/document_tools/Gemfile.lock', 'spec/document_tools/package-lock.json') }}
+          restore-keys: document-ruby-3.3-
 
       # A schema change that breaks the document fails here rather than at
       # publication. The narrative is hand-written; every layout and value
       # table in it is an include:: of generated content, so a renamed block
       # or a deleted enumeration surfaces as an unresolved include.
       - name: Build HTML and PDF
-        run: spec/build_document.sh "$GITHUB_WORKSPACE/build/doc"
+        run: cmake -DOUT=build/doc -P cmake/build_document.cmake
+
+      # PIPELINE rule 18 (RTM Pipeline_05): cmake/build_document.cmake installs
+      # the toolchain before it renders, so the install is saved whether or not the
+      # render passed, and a failing document does not cost the next run the
+      # download; an exact hit has nothing new to save, and a job that failed before
+      # the restore has no key to save under.
+      - if: ${{ always() && steps.document-cache.outputs.cache-primary-key != '' && steps.document-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/document
+          key: ${{ steps.document-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -318,6 +366,7 @@ jobs:
           path: build/doc/
 
   wasm:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: emscripten (the residency branch)
@@ -342,6 +391,7 @@ jobs:
             -o /tmp/ife_window_wasm.o
 
   big-endian:
+    if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
     name: big-endian (s390x)

@@ -80,7 +80,19 @@ def problems(document: dict, tag: str | None) -> list[str]:
     return found
 
 
-def notes(document: dict) -> str:
+def section_titles(narrative: str) -> dict[str, str]:
+    """Each section's title by its anchor: the `[[anchor]]` line and the heading under it."""
+    lines = narrative.splitlines()
+    titles: dict[str, str] = {}
+    for at, line in enumerate(lines[:-1]):
+        anchor = re.fullmatch(r"\[\[([A-Za-z0-9_-]+)\]\]", line)
+        heading = re.fullmatch(r"=+ (.+)", lines[at + 1])
+        if anchor and heading:
+            titles[anchor.group(1)] = heading.group(1).strip()
+    return titles
+
+
+def notes(document: dict, narrative: str) -> str:
     """The release body, from the revision history that already states it.
 
     Release notes and a revision summary are the same paragraph written for
@@ -103,10 +115,15 @@ def notes(document: dict) -> str:
         entry.get("summary", ""),
     ]
     # The same bullets the document's Revision History lists (D34, SB-1.9,
-    # RTM Doc_02).
+    # RTM Doc_02), each with the titles of the sections it modifies, read from
+    # the narrative's anchors.
+    titles = section_titles(narrative)
     changes = entry.get("changes", [])
     if changes:
-        body += ["", *(f"- {change}" for change in changes)]
+        body += [""]
+        for change in changes:
+            where = ", ".join(titles.get(section, section) for section in change["sections"])
+            body.append(f"- {change['text']} [{where}]")
     if errata := entry.get("errata"):
         body += ["", f"> **Erratum.** {errata}"]
 
@@ -169,7 +186,8 @@ def main() -> int:
     # After the verdict, unlike the version: a body describing a release that
     # cannot happen has no reader.
     if args.notes_file:
-        args.notes_file.write_text(notes(document), encoding="utf-8")
+        narrative = (args.spec.parent / "ife_spec.adoc").read_text(encoding="utf-8")
+        args.notes_file.write_text(notes(document, narrative), encoding="utf-8")
     return 0
 
 

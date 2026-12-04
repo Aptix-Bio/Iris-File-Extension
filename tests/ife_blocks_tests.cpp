@@ -530,6 +530,7 @@ void test_generated_writers_round_trip() {
     constexpr std::uint32_t ICC_LEN    = 12;
     constexpr std::uint32_t ANNO_LEN   = 7;
     constexpr std::uint32_t GROUP_LEN  = 16;   // (3 + 1*3) + (4 + 2*3)
+    constexpr std::uint32_t ONNX_LEN   = 9;    // a stub: IFE never reads the model
 
     const std::vector<b::LayerExtentEntry> extents = {
         {.X_TILES = 4, .Y_TILES = 3, .SCALE = 1.0f},
@@ -553,11 +554,14 @@ void test_generated_writers_round_trip() {
     BYTE icc[ICC_LEN];     std::memset(icc, 0xEE, sizeof(icc));
     BYTE anno[ANNO_LEN];   std::memset(anno, 0xCD, sizeof(anno));
     BYTE gbytes[GROUP_LEN];std::memset(gbytes, 0x5A, sizeof(gbytes));
+    BYTE onnx[ONNX_LEN];   std::memset(onnx, 0x0D, sizeof(onnx));
 
     // ---- CreateInfos, with offsets filled in once the layout is known ---- //
     b::FileHeaderCreateInfo           header{};
     b::TileTableCreateInfo            table{};
     b::CipherCreateInfo               cipher{};
+    b::CipherOnnxModelCreateInfo      model{.CONTRACT = k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS,
+                                            .bytes = onnx, .count = ONNX_LEN};
     b::LayerExtentsCreateInfo         layers{.entries = extents};
     b::TileOffsetsCreateInfo          offsets{.entries = tiles};
     b::MetadataCreateInfo             meta{};
@@ -577,6 +581,11 @@ void test_generated_writers_round_trip() {
     const Offset header_at      = place(b::size_of(header));
     const Offset table_at       = place(b::size_of(table));
     const Offset cipher_at      = place(b::size_of(cipher));
+    // The cipher's directory: one entry, every layer, a model alone. Sized
+    // here from a placeholder of one entry, since the entry names model_at.
+    const Offset entries_at     = place(b::size_of(b::CipherEntriesCreateInfo{
+                                      .entries = std::vector<b::CipherEntry>(1)}));
+    const Offset model_at       = place(b::size_of(model));
     const Offset layers_at      = place(b::size_of(layers));
     const Offset offsets_at     = place(b::size_of(offsets));
     const Offset meta_at        = place(b::size_of(meta));
@@ -605,6 +614,12 @@ void test_generated_writers_round_trip() {
         .X_LOCATION = 1.5f, .Y_LOCATION = 2.5f, .X_SIZE = 3.5f, .Y_SIZE = 4.5f,
         .PIXEL_WIDTH = 100, .PIXEL_HEIGHT = 200, .PARENT_ID = 0xFFFFFF,
     }};
+    const std::vector<b::CipherEntry> cipher_entries = {{
+        .FIRST_LAYER = 0, .LAST_LAYER = 1, .ONNX_MODEL_OFFSET = model_at,
+        .CODEBOOK_OFFSET = k::NULL_OFFSET, .ENTROPY_TABLES_OFFSET = k::NULL_OFFSET,
+        .STREAM_OFFSETS_OFFSET = k::NULL_OFFSET,
+    }};
+    b::CipherEntriesCreateInfo entries{.entries = cipher_entries};
     b::ImagesCreateInfo images{image_entries};
     b::AnnotationsCreateInfo annotations{.entries = anno_entries};
     const Offset images_at      = place(b::size_of(images) + b::IMAGES::IMAGE_ENTRY::entry_size);
@@ -614,6 +629,7 @@ entry_size);
 
     header = {.FILE_SIZE = file_size, .EXTENSION_MAJOR = 1, .EXTENSION_MINOR = 0,
               .FILE_REVISION = 7, .TILE_TABLE_OFFSET = table_at, .METADATA_OFFSET = meta_at};
+    cipher = {.ENTRIES_OFFSET = entries_at};
     table  = {.ENCODING = k::TileEncodings::TILE_ENCODING_JPEG,
               .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
               .CIPHER_OFFSET = cipher_at, .TILE_OFFSETS_OFFSET = offsets_at,
@@ -633,6 +649,8 @@ entry_size);
     IFE_CHECK(static_cast<bool>(b::store(p, header_at,      header)));
     IFE_CHECK(static_cast<bool>(b::store(p, table_at,       table)));
     IFE_CHECK(static_cast<bool>(b::store(p, cipher_at,      cipher)));
+    IFE_CHECK(static_cast<bool>(b::store(p, entries_at,     entries)));
+    IFE_CHECK(static_cast<bool>(b::store(p, model_at,       model)));
     IFE_CHECK(static_cast<bool>(b::store(p, layers_at,      layers)));
     IFE_CHECK(static_cast<bool>(b::store(p, offsets_at,     offsets)));
     IFE_CHECK(static_cast<bool>(b::store(p, meta_at,        meta)));
@@ -665,6 +683,14 @@ entry_size);
     IFE_CHECK(tt.encoding() == k::TileEncodings::TILE_ENCODING_JPEG);
     IFE_CHECK(tt.format() == k::PixelFormats::FORMAT_R8G8B8A8);
     IFE_CHECK(tt.x_extent() == 2048 && tt.y_extent() == 1536);
+
+    const auto ce = tt.cipher_offset().entries_offset();
+    IFE_CHECK(ce.count() == 1);
+    IFE_CHECK(ce.entry(0).first_layer() == 0 && ce.entry(0).last_layer() == 1);
+    IFE_CHECK(ce.entry(0).codebook_offset().__offset == k::NULL_OFFSET);
+    const auto onnx_h = ce.entry(0).onnx_model_offset();
+    IFE_CHECK(onnx_h.contract() == k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS);
+    IFE_CHECK(onnx_h.bytes().size == ONNX_LEN && std::memcmp(onnx_h.bytes().data, onnx, ONNX_LEN) == 0);
 
     const auto le = tt.layer_extents_offset();
     IFE_CHECK(le.count() == 2);
@@ -1118,13 +1144,14 @@ void test_appended_offset_field_is_version_gated() {
 
 // The no-arg validate_deep() entry point, called on every block type.
 //
-// Traversal calls the VisitPath form, so the 18 non-root no-arg overloads
+// Traversal calls the VisitPath form, so the 23 non-root no-arg overloads
 // never execute anywhere else; they are public API -- do not delete them as
 // dead code -- and must all succeed on a valid file. make_extended_file()
-// supplies twelve of the nineteen blocks; six of the seven it lacks -- CIPHER,
-// ATTRIBUTES and its two arrays, TILE_PIXEL_DATA, CLINICAL_METADATA -- are
-// appended below with the generated writers, and ife_v11_witness_tests calls
-// FILE_SUMMARY's over the 1.1 witness. That is also the first
+// supplies twelve of the twenty-four blocks; six of the twelve it lacks --
+// CIPHER, ATTRIBUTES and its two arrays, TILE_PIXEL_DATA, CLINICAL_METADATA --
+// are appended below with the generated writers, and ife_v11_witness_tests
+// calls the other six, FILE_SUMMARY's and the five cipher blocks', over the
+// 1.1 witness. That is also the first
 // execution of store()/size_of() for TILE_PIXEL_DATA and CLINICAL_METADATA,
 // and of the 1.1 accessors CLINICAL_METADATA carries.
 void test_no_arg_validate_deep_on_every_block() {

@@ -149,17 +149,54 @@ flowchart LR
     review job's settings check, the step after its base checkout, names any
     that is missing (`cmake/require_settings.cmake`) without printing a value,
     before an action fails without saying which setting to create.
+18. **The document's toolchain is pinned**, outside the library and its one
+    dependency. `cmake/build_document.cmake` builds the document, the same
+    command locally, in CI and in the release, and installs Asciidoctor,
+    Asciidoctor PDF and asciidoctor-pdf-mathjax from
+    `spec/document_tools/Gemfile.lock`, and MathJax from its
+    `package-lock.json`, each with its checksum, into
+    `.deps/document`, so nothing lands in a system or home location. The CI and
+    release `document` jobs supply only Ruby, with the Bundler the lock records,
+    and Node, at pinned versions. A version enters a lock once it is two weeks
+    old: npm's `--before` enforces that for MathJax, and a re-lock of the gems
+    checks each gem's release date, since Bundler has no such option.
+    `cmake/document_toolchain.cmake` does the install, naming a missing
+    lockfile, Bundler or npm before it fetches anything
+    (`cmake/tests/document_toolchain_test.cmake`, run by the `spec` job). The
+    toolchain's licences are permissive: MIT, Apache-2.0, BSD-2-Clause and
+    Ruby's for most of it, BlueOak-1.0.0 for eight of MathJax's npm packages,
+    and Prawn's Ruby-style licence (offered beside GPL-2.0 and GPL-3.0) for the
+    Prawn gems, taken under the former. The last two are outside the licences
+    a dependency of the library may carry; they are accepted for the document
+    build alone, since nothing it installs is linked into the library or
+    shipped in its packages, and a package of that toolchain entering the
+    library is held to the library's list. An
+    equation MathJax cannot typeset fails the PDF (`--failure-level WARN`).
+    `spec/document_tools/mathjax_fill_only.rb` drops the zero-width stroke
+    MathJax puts on its glyphs, which prawn-svg 0.34.2 draws as a hairline that
+    makes every equation read as bold; it refuses to load beside any other
+    version of either gem, so an upgrade rechecks the fix. Both jobs restore
+    `.deps/document` from a cache keyed by the two lockfiles and the Ruby
+    version, so a run installs the toolchain only when a lock moves; a cache
+    from an earlier lock is restored by the key's prefix, and the install's
+    `bundle check` and lockfile comparison install what that lock moved. The
+    cache is saved by its own step after the document's, whether or not the
+    render passed, since the install precedes the render.
+19. **A draft pull request runs no CI.** Every job in `ci.yml` is skipped while
+    the pull request is a draft, and the `ready_for_review` event starts its
+    first run, since runner time is spent only where a result is wanted; the
+    review bot skips drafts already (rule 14).
 
 ## CI jobs
 
 | Workflow | Job | Checks |
 |---|---|---|
-| `ci.yml` | `spec documents and drift` | runner labels, the action pins and grants, the review configuration, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
+| `ci.yml` | `spec documents and drift` | runner labels, the action pins and grants, the review configuration, the document toolchain's and gates' tests, `--validate`, generate, `--check`, generator determinism under two hash seeds, `-d`, deprecation, the portability lint |
 | `ci.yml` | `build and test` (GCC, Clang, MSVC, AppleClang, Xcode) | CMake build and `ctest` per compiler |
 | `ci.yml` | `bazel build and test` (Linux, Windows) | `bazel test //...` |
 | `ci.yml` | `Iris-Slide builds against this branch` | the consumer's build against this checkout |
 | `ci.yml` | `address and undefined behaviour` | the suite under ASan and UBSan |
-| `ci.yml` | `specification document` | `spec/build_document.sh` and its three gates |
+| `ci.yml` | `specification document` | `cmake/build_document.cmake` and its three gates (`cmake/document_gates.cmake`, tested by `cmake/tests/document_gates_test.cmake` in the `spec` job), on the pinned toolchain, with every equation typeset |
 | `ci.yml` | `emscripten (the residency branch)` | the WebAssembly build of `IFE_Window` |
 | `ci.yml` | `big-endian (s390x)` | the suite on a big-endian host under emulation |
 | `review.yml` | `1. Aptix Review Agent`, `2. Update PR from Agent` | the rubric's items, the commit trace |

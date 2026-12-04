@@ -7,7 +7,7 @@
     "kind": "slide",
     "role": "witness",
     "written_by": "generated, 1.0 baseline layout (tests/ife_snapshot_writer.cpp)",
-    "covers": "Every block IFE 1.0 defines except CIPHER, which cannot appear in a conformant file whose ENCODING is not TILE_ENCODING_IRIS (see cipher_iris.test_slide). Frozen: this is the 1.0 version witness, and old-file/new-reader compatibility is proven against these bytes by ife_v1_oracle_tests.",
+    "covers": "Every block IFE 1.0 defines except CIPHER, which 1.0 allowed only under TILE_ENCODING_IRIS (the 1.1 witness carries one). Frozen: this is the 1.0 version witness, and old-file/new-reader compatibility is proven against these bytes by ife_v1_oracle_tests.",
     "blocks": [
       "FILE_HEADER",
       "TILE_TABLE",
@@ -28,50 +28,24 @@
     ]
   },
   "v1_1_witness.test_slide": {
-    "url": "https://examples.iris.aptix.bio/spec-validation/v3/v1_1_witness.test_slide",
-    "size": 930,
-    "sha256": "013e4ad2d85cfbd973a55b661d9daa8556a2073ae12a46252091cd9338f56b41",
+    "url": "https://examples.iris.aptix.bio/spec-validation/v4/v1_1_witness.test_slide",
+    "size": 1846,
+    "sha256": "50f69dd4cec91de8d25a0066fef19c4bdc409b9976d7bd0fb846f1a0480969e6",
     "version": "1.1",
     "kind": "slide",
     "role": "witness",
     "written_by": "generated, current 1.1 layout (tests/ife_corpus_writer_11.cpp)",
-    "covers": "Every block IFE 1.1 defines except CIPHER, plus the optional tile frame, and every 1.1 optional value at a non-default setting: TILE_LENGTH 128 (not the 256 that zero and absence both mean), layer Z_PLANES 3, per-stream frame Z_PLANES varying 3/0/0 (a tile may carry fewer planes than its layer's maximum), MICRONS_PLANE 0.5, and one NULL_TILE slot so the sentinel is exercised by a sparse layer. Mutable while 1.1 is draft; frozen when 1.1 ratifies.",
-    "blocks": [
-      "FILE_HEADER",
-      "FILE_SUMMARY",
-      "TILE_TABLE",
-      "LAYER_EXTENTS",
-      "TILE_OFFSETS",
-      "METADATA",
-      "ATTRIBUTES",
-      "ATTRIBUTE_SIZES",
-      "ATTRIBUTE_BYTES",
-      "IMAGES",
-      "IMAGE_BYTES",
-      "ICC_PROFILE",
-      "ANNOTATIONS",
-      "ANNOTATION_BYTES",
-      "ANNOTATION_GROUP_SIZES",
-      "ANNOTATION_GROUP_BYTES",
-      "CLINICAL_METADATA",
-      "TILE_PIXEL_DATA",
-      "TILE_FRAME"
-    ]
-  },
-  "cipher_iris.test_slide": {
-    "url": "https://examples.iris.aptix.bio/spec-validation/v3/cipher_iris.test_slide",
-    "size": 940,
-    "sha256": "2ef644d92c8a41e3e9251b5c12acf0552a0270f0c293d56964fd2d673f4b63a7",
-    "version": "1.1",
-    "kind": "slide",
-    "role": "variant",
-    "written_by": "generated, current 1.1 layout (tests/ife_corpus_writer_11.cpp --cipher)",
-    "covers": "The 1.1 witness plus CIPHER. Separate because CIPHER_OFFSET shall be NULL_OFFSET unless ENCODING is TILE_ENCODING_IRIS, which is reserved and unused -- so carrying the block costs a claim no real encoder makes, and that claim is confined to this file rather than spent on a witness.",
+    "covers": "Every block IFE 1.1 defines, the codec cipher included, plus the optional tile frame, and every 1.1 optional value at a non-default setting: TILE_LENGTH 128 (not the 256 that zero and absence both mean), layer Z_PLANES 3, per-stream frame Z_PLANES varying 3/0/0 (a tile may carry fewer planes than its layer's maximum), MICRONS_PLANE 0.5, and one NULL_TILE slot so the sentinel is exercised by a sparse layer. The cipher is one entry with every slot filled: a stub ONNX model, a codebook of K 4 and D 48, entropy tables of two rows of different lengths, and cipher stream offsets locating a two-lane and a one-lane VQ index stream after the cipher run, whose lanes are real rANS runs that decode to known indices, the other two tiles NULL_TILE; FILE_SUMMARY's CIPHER_RUN pair spans the run. Mutable while 1.1 is draft; frozen when 1.1 ratifies.",
     "blocks": [
       "FILE_HEADER",
       "FILE_SUMMARY",
       "TILE_TABLE",
       "CIPHER",
+      "CIPHER_ENTRIES",
+      "CIPHER_ONNX_MODEL",
+      "CIPHER_CODEBOOK",
+      "CIPHER_ENTROPY_TABLES",
+      "CIPHER_STREAM_OFFSETS",
       "LAYER_EXTENTS",
       "TILE_OFFSETS",
       "METADATA",
@@ -87,7 +61,8 @@
       "ANNOTATION_GROUP_BYTES",
       "CLINICAL_METADATA",
       "TILE_PIXEL_DATA",
-      "TILE_FRAME"
+      "TILE_FRAME",
+      "CIPHER_STREAM"
     ]
   },
   "v1_tile_offsets_full_width.bin": {

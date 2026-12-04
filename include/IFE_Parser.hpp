@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -95,6 +96,9 @@ public:
 
     [[nodiscard]] Result abstraction(const Abstraction::File*& file) const noexcept;
     [[nodiscard]] Result tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stream) const noexcept;
+    [[nodiscard]] Result cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
+                                      uint8_t& count) const noexcept;
+    [[nodiscard]] Result cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept;
     [[nodiscard]] Result tile_planes(uint32_t layer, uint32_t tile, uint16_t& planes) const noexcept;
     [[nodiscard]] Result image(const std::string& label, std::span<const BYTE>& stream) const noexcept;
 

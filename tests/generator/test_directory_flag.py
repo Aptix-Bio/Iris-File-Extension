@@ -2,7 +2,7 @@
 
 generate_IFE.py is the generator's one entry point. --schema-dir, --out-dir
 and --docs-dir resolve against -d, which defaults to the repository that holds
-the script, so a caller elsewhere (spec/build_document.sh run by another
+the script, so a caller elsewhere (cmake/build_document.cmake run by another
 repository's build, an IDE, a script) runs it by path without changing
 directory or setting PYTHONPATH. With -d the caller names another root.
 Absolute paths are left as they are.

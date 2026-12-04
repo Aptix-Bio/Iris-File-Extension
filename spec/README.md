@@ -10,7 +10,7 @@ the HTML documentation (`generated_docs`) to generate .iris whole slide images:
 | `ife_header.json` | **Specification identity.** Name, version, status, copyright, licence — stated **once**. It belongs to neither the layout nor the constants, and a version or copyright written in two files is one that can disagree with itself. Generated file banners and `IFE_SCHEMA_VERSION_MAJOR`/`_MINOR` both come from here. |
 | `ife_fields.json` | **Byte structure only.** The type vocabulary, the primitive block types, and for every block: field names, types, and linkage — exactly what the generator needs to emit layouts. Field `description`s are permitted (they become comments in generated code) but nothing else narrative lives here. |
 | `ife_constants.json` | **Values.** Statically defined values (sentinels) and every enumeration — recovery codes, tile encodings, pixel formats, metadata formats, annotation types, image encodings, orientations — with per-value descriptions and errata. |
-| `ife_spec.adoc` | **The specification basis.** Hand-written narrative and all normative shall/should/may requirements, organized as the published document. Every layout and value table is an `include::` of a file under `generated_docs/`, resolved by Asciidoctor itself — there is no preprocessor and no hand-written offset in the document. Build it with `spec/build_document.sh`. |
+| `ife_spec.adoc` | **The specification basis.** Hand-written narrative and all normative shall/should/may requirements, organized as the published document. Every layout and value table is an `include::` of a file under `generated_docs/`, resolved by Asciidoctor itself — there is no preprocessor and no hand-written offset in the document. Build it with `cmake -P cmake/build_document.cmake`. |
 
 ## What may never enter the schema
 
@@ -103,7 +103,7 @@ decide, or forgotten. Mark the second case explicitly with `unspecified` on a
 field or block — one of three values, always with prose saying why:
 
 * `reserved` — the slot is claimed, encoders write nothing, meaning is
-  deferred to a future version (`CIPHER`).
+  deferred to a future version.
 * `external` — another authority defines these bytes; add `specified_by`
   naming it (`ICC_PROFILE` → the ICC specification; `ANNOTATION_BYTES` →
   whichever `annotation_types` value the entry declares).

@@ -9,8 +9,8 @@ name: Release
 #             runs, because the fix for a disagreement is a retag, not a rebuild
 #   package   one install tree per platform, proven by linking against it, then
 #             archived
-#   document  the specification PDF and HTML, through build_document.sh's three
-#             gates
+#   document  the specification PDF and HTML, through cmake/build_document.cmake
+#             and its three gates
 #   generated the generated C++ layer, archived
 #   publish   one release carrying all of it, pinned by SHA256SUMS
 #
@@ -186,16 +186,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The document's gems and MathJax are pinned with their checksums in
+      # spec/document_tools, which cmake/build_document.cmake installs; these steps
+      # give it Ruby, the Bundler that Gemfile.lock records, and Node.
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '3.3'
           bundler-cache: false
-      - run: gem install asciidoctor asciidoctor-pdf
+          working-directory: spec/document_tools
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      # PIPELINE rule 18 (RTM Pipeline_05): the gems and MathJax that
+      # cmake/document_toolchain.cmake installs into .deps/document, restored by
+      # the lockfiles and the Ruby they built under, so a run fetches them only
+      # when a lockfile changes; a partial hit by the prefix leaves the install
+      # to update what the lockfiles moved. Saved by its own step after the
+      # build, below.
+      - id: document-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/document
+          key: document-ruby-3.3-${{ hashFiles('spec/document_tools/Gemfile.lock', 'spec/document_tools/package-lock.json') }}
+          restore-keys: document-ruby-3.3-
 
-      # The script's own three checks are the gate, not the exit code:
-      # Asciidoctor reports a missing include in the output and still exits 0.
+      # The script's three gates (cmake/document_gates.cmake) decide, instead
+      # of the exit code: Asciidoctor reports a missing include in the output
+      # and still exits 0.
       - name: Build HTML and PDF
-        run: spec/build_document.sh "$GITHUB_WORKSPACE/doc"
+        run: cmake -DOUT=doc -P cmake/build_document.cmake
+
+      # PIPELINE rule 18 (RTM Pipeline_05): cmake/build_document.cmake installs
+      # the toolchain before it renders, so the install is saved whether or not the
+      # render passed, and a failing document does not cost the next run the
+      # download; an exact hit has nothing new to save, and a job that failed before
+      # the restore has no key to save under.
+      - if: ${{ always() && steps.document-cache.outputs.cache-primary-key != '' && steps.document-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/document
+          key: ${{ steps.document-cache.outputs.cache-primary-key }}
 
       # Named for the release rather than for the build tree: a file called
       # ife_spec.pdf on someone's disk a year from now says nothing about which

@@ -17,7 +17,7 @@
         "NULL_TILE": {
           "type": "u40",
           "value": "0xFFFFFFFFFF",
-          "description": "Indicates a tile offset slot with no encoded tile data.",
+          "description": "Indicates a tile offset slot, or a cipher stream offset slot, with no encoded stream.",
           "errata": "IFE v1.0 published this constant as 0xFFFFFFFFFFFF (48-bit), which cannot fit the 40-bit tile-offset field; this schema corrects the sentinel to the 40-bit maximum."
         },
         "NULL_ID": {
@@ -92,7 +92,7 @@
         },
         "RECOVER_CIPHER": {
           "value": 3,
-          "description": "Tags the CIPHER block, reserved for future Iris Slide use."
+          "description": "Tags the CIPHER block, the codec cipher directory (reserved in 1.0)."
         },
         "RECOVER_METADATA": {
           "value": 4,
@@ -155,13 +155,33 @@
         "RECOVER_FILE_SUMMARY": {
           "value": 18,
           "description": "Tags the FILE_SUMMARY block of byte ranges a reader needs before its first tile."
+        },
+        "RECOVER_CIPHER_ENTRIES": {
+          "value": 19,
+          "description": "Tags the CIPHER_ENTRIES array, the cipher directory."
+        },
+        "RECOVER_CIPHER_ONNX_MODEL": {
+          "value": 20,
+          "description": "Tags a CIPHER_ONNX_MODEL byte array holding a neural network as ONNX model bytes."
+        },
+        "RECOVER_CIPHER_CODEBOOK": {
+          "value": 21,
+          "description": "Tags a CIPHER_CODEBOOK byte array holding a vector-quantisation codebook."
+        },
+        "RECOVER_CIPHER_ENTROPY_TABLES": {
+          "value": 22,
+          "description": "Tags a CIPHER_ENTROPY_TABLES byte array of static symbol frequencies."
+        },
+        "RECOVER_CIPHER_STREAM_OFFSETS": {
+          "value": 23,
+          "description": "Tags a CIPHER_STREAM_OFFSETS array locating each tile's cipher stream."
         }
       }
     }
   },
   "// MARK: - CONTENT ENUMERATIONS": "Value domains for block fields describing slide content: codecs, pixel layout, metadata standards, annotation and image kinds.",
   "tile_encodings": {
-    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Values 4 and 5 are undefined, as 0 is, and stay free for a later encoding: a draft of 1.1 assigned them to GPU block-compressed tiles, which were removed on 2026-11-28 because neither reaches JPEG's size at the same quality on tissue. Every value this table does not list is undefined in the same way, an invalid encoding: a writer shall not store one, and a reader shall refuse a tile table that declares one in a file of a version the reader implements, naming the value. In a newer file the value may be one that version assigns, and the reader leaves it to the decoder.",
+    "description": "The compressed byte-stream format of slide tile pixel data within the tile pixel data region. Every value this table does not list, 4 and 5 among them, is undefined as 0 is, an invalid encoding: a writer shall not store one, and a reader shall refuse a tile table that declares one in a file of a version the reader implements, naming the value. In a newer file the value may be one that version assigns, and the reader leaves it to the decoder.",
     "underlying_type": "u8",
     "ife_version": {
       "1.0": {
@@ -179,7 +199,7 @@
         },
         "TILE_ENCODING_AV1": {
           "value": 3,
-          "description": "AV1 compressed tiles. The tile byte-stream is a bare AV1 sequence in the Low Overhead Bitstream Format (AV1 Bitstream and Decoding Process Specification, section 5.2, https://aomediacodec.github.io/av1-spec/): OBUs only, each with obu_has_size_field equal to 1, inside no AVIF, ISOBMFF or IVF container. The stream carries one temporal unit, and so one shown frame, per focal plane; a single-plane tile is one key frame. Value 3 named AVIF compressed tiles until 2026-11-25, when it was reassigned to AV1; no file written before then is known to carry it."
+          "description": "AV1 compressed tiles. The tile byte-stream is a bare AV1 sequence in the Low Overhead Bitstream Format (AV1 Bitstream and Decoding Process Specification, section 5.2, https://aomediacodec.github.io/av1-spec/): OBUs only, each with obu_has_size_field equal to 1, inside no AVIF, ISOBMFF or IVF container. The stream carries one temporal unit, and so one shown frame, per focal plane; a single-plane tile is one key frame. Value 3 named AVIF compressed tiles in IFE 1.0; no file is known to carry it, so IFE 1.1 reassigns it to AV1."
         }
       }
     }
@@ -267,7 +287,7 @@
           "description": "PNG image annotation.",
           "deprecated": {
             "version": "1.1",
-            "reason": "PNG is retired (decided 2026-11-24, so readers and writers implement fewer encodings). Writers shall not emit it; SVG is the preferred annotation encoding. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the annotation by naming this encoding."
+            "reason": "PNG is retired so that readers and writers implement fewer encodings. Writers shall not emit it; SVG is the preferred annotation encoding. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the annotation by naming this encoding."
           }
         },
         "ANNOTATION_JPEG": {
@@ -299,7 +319,7 @@
           "description": "PNG image.",
           "deprecated": {
             "version": "1.1",
-            "reason": "PNG is retired (decided 2026-11-24, so readers and writers implement fewer encodings). Writers shall not emit it; JPEG and AVIF remain for associated images. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the image by naming this encoding."
+            "reason": "PNG is retired so that readers and writers implement fewer encodings. Writers shall not emit it; JPEG and AVIF remain for associated images. The value stays assigned and is never reused, so a file that already carries it still reads, and a reader may refuse the image by naming this encoding."
           }
         },
         "IMAGE_ENCODING_JPEG": {
@@ -333,6 +353,97 @@
         "CLINICAL_FASTFHIR": {
           "value": 3,
           "description": "FastFHIR, the binary encoding of the FHIR resource model; offsets resolve against the start of the stream and the leading bytes carry its magic number, FHIR revision and layout mode."
+        }
+      }
+    }
+  },
+  "model_contracts": {
+    "description": "The contract a CIPHER_ONNX_MODEL follows: the names, shapes, element type and meaning of the tensors a viewer passes in and reads out.",
+    "underlying_type": "u16",
+    "ife_version": {
+      "1.1": {
+        "MODEL_CONTRACT_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no contract."
+        },
+        "MODEL_CONTRACT_RGB_CORRECTIONS": {
+          "value": 1,
+          "description": "The model takes decoded tiles as red, green and blue values from 0 to 1, grouped into cells of 4x4 pixels, and returns a correction for each value; the corrected tile is the decoded tile plus the corrections, clamped to 0 to 1."
+        }
+      }
+    }
+  },
+  "codebook_roles": {
+    "description": "How a viewer applies the CIPHER_CODEBOOK entry a cell takes.",
+    "underlying_type": "u8",
+    "ife_version": {
+      "1.1": {
+        "CODEBOOK_ROLE_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no role."
+        },
+        "CODEBOOK_ROLE_ADDED_AFTER_MODEL": {
+          "value": 1,
+          "description": "The entry a cell takes is added to the model's corrections for that cell before the result is clamped; each value times MULTIPLIER is in 8-bit units, so a viewer working from 0 to 1 divides it by 255."
+        }
+      }
+    }
+  },
+  "codebook_dtypes": {
+    "description": "How each value of a CIPHER_CODEBOOK is stored.",
+    "underlying_type": "u8",
+    "ife_version": {
+      "1.1": {
+        "CODEBOOK_DTYPE_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no type."
+        },
+        "CODEBOOK_INT8": {
+          "value": 1,
+          "description": "Each value is a signed 8-bit integer; the value it represents is that integer times MULTIPLIER."
+        },
+        "CODEBOOK_FP16": {
+          "value": 2,
+          "description": "Each value is an IEEE 754 binary16 (half-precision) float, used as stored; MULTIPLIER is 1.0."
+        }
+      }
+    }
+  },
+  "cipher_streams": {
+    "description": "The format of the per-tile cipher streams a CIPHER_STREAM_OFFSETS array locates.",
+    "underlying_type": "u16",
+    "ife_version": {
+      "1.1": {
+        "CIPHER_STREAM_UNDEFINED": {
+          "value": 0,
+          "description": "Invalid: names no format."
+        },
+        "CIPHER_STREAM_VQ_INDICES": {
+          "value": 1,
+          "description": "Each tile's stream lists the codebook entry every 4x4 pixel cell takes, cells row by row, compressed with rANS in interleaved lanes: LANES u8, a u32 length for each lane, then the lanes' bytes in order."
+        }
+      }
+    }
+  },
+  "// MARK: - CODER PARAMETERS": "The cipher streams' entropy coder, named so that any decoder configures itself from the specification.",
+  "cipher_rans": {
+    "description": "The parameters of the range asymmetric numeral system (rANS) that codes a cipher stream's lanes, named so that a decoder configures itself from them: any rANS decoder set to these values reads a lane as this specification defines it.",
+    "ife_version": {
+      "1.1": {
+        "RANS_STATE_BITS": {
+          "type": "u8",
+          "value": "32",
+          "description": "The width in bits of a lane's state x. A lane's run opens with its initial state, a little-endian integer of RANS_STATE_BITS / 8 bytes."
+        },
+        "RANS_STATE_LOWER_BOUND": {
+          "type": "u32",
+          "value": "0x00010000",
+          "description": "B, the bound the state is renormalised to, 2^(RANS_STATE_BITS - RANS_REFILL_BITS): between cells x lies in [B, 2^RANS_STATE_BITS). A lane's initial state is at least B, and after its last cell the lane holds exactly B."
+        },
+        "RANS_REFILL_BITS": {
+          "type": "u8",
+          "value": "16",
+          "description": "The width in bits of one renormalisation word: when x falls below RANS_STATE_LOWER_BOUND, the lane reads its run's next word, a little-endian integer of RANS_REFILL_BITS / 8 bytes, into the low bits of x. A table's PRECISION is at most RANS_REFILL_BITS and RANS_STATE_BITS - RANS_REFILL_BITS, so one word restores the bound."
         }
       }
     }

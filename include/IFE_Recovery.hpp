@@ -18,7 +18,8 @@
  * census reads the bytes once and records what holds and what does not:
  *
  *   scan()     every position holding its own offset (a block), the file header,
- *              and the tile streams and frames the surviving tile entries name;
+ *              the tile streams and frames the surviving tile entries name, and
+ *              the cipher streams the surviving cipher stream entries name;
  *   find_gaps  every run of bytes nothing covers: a Hole, benign VersionSkew,
  *              or Trailing slack;
  *   census()   the scan's blocks as anchors, each hole chained from where the
@@ -72,6 +73,14 @@ enum IFE_EXPORT MapEntryType {
     MAP_ENTRY_CLINICAL_METADATA,
     MAP_ENTRY_TILE_FRAME,
     MAP_ENTRY_FILE_SUMMARY,
+    MAP_ENTRY_CIPHER_ENTRIES,
+    MAP_ENTRY_CIPHER_ONNX_MODEL,
+    MAP_ENTRY_CIPHER_CODEBOOK,
+    MAP_ENTRY_CIPHER_ENTROPY_TABLES,
+    MAP_ENTRY_CIPHER_STREAM_OFFSETS,
+    /// A tile's cipher stream: headerless and unframed, so, like an unframed
+    /// tile stream, it is found only through the entry that names it.
+    MAP_ENTRY_CIPHER_STREAM,
 };
 
 /// Why a run of bytes belongs to no file-map entry (RC-2.3, closed).
@@ -219,8 +228,9 @@ public:
     explicit Recovery(const FileAccessInfo& info) noexcept;
 
     /// The byte census: every position whose eight bytes hold its own offset,
-    /// sized under the tag it carries; the file header; and every tile stream
-    /// (and its frame) that a self-validating tile offsets array names. A
+    /// sized under the tag it carries; the file header; every tile stream (and
+    /// its frame) that a self-validating tile offsets array names; and every
+    /// cipher stream a self-validating cipher stream offsets array names. A
     /// self-validating position whose tag is no type this build knows is not
     /// recorded, and is reported on `failures`. Gaps are filled by find_gaps().
     /// Written to @p map.
@@ -234,6 +244,8 @@ public:
         Absolute,   ///< a u64 offset field (reference_fields_view)
         TileEntry,  ///< a tile offsets entry: u40 OFFSET, u24 SIZE, naming a headerless stream
         Nested,     ///< a u64 offset inside a nested attribute value
+        CipherStream,  ///< a cipher stream offsets entry: u40 OFFSET, u24 SIZE, naming a
+                       ///< headerless stream that carries no frame
     };
     /// One place where a parent names, or may name, a child.
     struct Slot {
@@ -241,12 +253,12 @@ public:
         Offset        seat   = constants::NULL_OFFSET;  ///< absolute position of the word's first byte
         SlotRepr      repr   = SlotRepr::Absolute;
         std::uint64_t stored = 0;                       ///< the word as it stands
-        /// The compiled child type. RECOVER_UNDEFINED for a tile entry: a
+        /// The compiled child type. RECOVER_UNDEFINED for a stream entry: a
         /// stream carries no tag.
         constants::RecoveryCodes expect = constants::RecoveryCodes::RECOVER_UNDEFINED;
         bool          nullable = false;                 ///< NULL_OFFSET (NULL_TILE) is legal
-        std::uint32_t index    = 0;                     ///< TileEntry: the global tile index
-        std::uint32_t claim    = 0;                     ///< TileEntry: the SIZE the entry claims
+        std::uint32_t index    = 0;                     ///< a stream entry's index in its array; a tile's is global
+        std::uint32_t claim    = 0;                     ///< a stream entry: the SIZE it claims
     };
     /// A link whose every witness holds.
     struct Edge {

@@ -590,7 +590,7 @@ void follow(TableWalk& w, Offset at, k::RecoveryCodes owner, const FieldInfo& fi
 /// once, or its offset was never tested.
 void test_reference_fields_name_every_edge() {
     std::set<std::string> used;
-    for (const char* name : {"cipher_iris.test_slide", "v1_0_witness.test_slide",
+    for (const char* name : {"v1_0_witness.test_slide",
                              "v1_1_witness.test_slide"}) {
         const std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, name);
         IFE_CHECK(!f.empty());
@@ -609,7 +609,8 @@ void test_reference_fields_name_every_edge() {
         IFE_CHECK(Iris::File::generate_file_map({f.data(), f.size()}, map).succeeded());
         for (const Offset at : w.reached) IFE_CHECK(map.count(at) == 1);
         for (const auto& [at, entry] : map) {
-            if (w.reached.count(at) || entry.type == MAP_ENTRY_TILE_PIXEL_DATA) continue;
+            if (w.reached.count(at) || entry.type == MAP_ENTRY_TILE_PIXEL_DATA ||
+                entry.type == MAP_ENTRY_CIPHER_STREAM) continue;
             const bool nested = entry.type == MAP_ENTRY_ATTRIBUTES ||
                                 entry.type == MAP_ENTRY_ATTRIBUTE_SIZES ||
                                 entry.type == MAP_ENTRY_ATTRIBUTE_BYTES;
@@ -625,8 +626,9 @@ void test_reference_fields_name_every_edge() {
     if (used.size() != fields)
         std::fprintf(stderr, "  the corpus exercises %zu of the table's %zu fields\n", used.size(), fields);
     // The spec's points_to edges: RB-2's sixteen, FILE_HEADER.SUMMARY_OFFSET and
-    // FILE_SUMMARY's five (SB-1.1).
-    IFE_CHECK(fields == 22);
+    // FILE_SUMMARY's five (SB-1.1), then the cipher's six (R-10.20):
+    // CIPHER.ENTRIES_OFFSET, FILE_SUMMARY.CIPHER_RUN_OFFSET and an entry's four slots.
+    IFE_CHECK(fields == 28);
     IFE_CHECK(used.size() == fields);
 }
 
