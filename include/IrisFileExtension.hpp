@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -91,6 +92,10 @@
 #include "IFE_Window.hpp"
 #endif
 
+namespace Iris {
+class Memory;   ///< Iris-Headers' VMA (priv/IrisMemory.hpp); a Builder may build on a caller's
+}
+
 // The hierarchy is the namespace: `Iris::` is the core (Iris-Headers — Result,
 // Buffer, Memory, …), `Iris::File::` is this repository, and a codec builds on
 // both. Nesting is why this layer sees `Iris::` names without a using-directive.
@@ -133,7 +138,7 @@ enum class FileError : std::uint32_t {
     PAYLOAD_OVERRUN,        ///< a block's declared payload extends past the end of the file
     VALUE_TOO_WIDE,         ///< a value wider than its packed field; nothing was written
     UNRECOGNIZED_CHECK,     ///< a generated check this runtime does not know
-    BAD_TILE_ENTRY,         ///< a tile-offsets entry names bytes the file does not hold
+    BAD_TILE_ENTRY,         ///< a tile-offsets or cipher-stream-offsets entry names bytes the file does not hold, or a stream starting inside the file header
     BAD_ANNOTATION_GROUP,   ///< an annotation group names annotations that do not exist
     OUT_OF_MEMORY,          ///< an allocation failed: the diagnostic, or the structure being read
     // Added 2026-11-25 (R-8), when the read path stopped throwing across the
@@ -144,6 +149,14 @@ enum class FileError : std::uint32_t {
     TOO_LARGE,              ///< an attribute structure expands past the nodes a reader will lift
     UNEXPECTED_EXCEPTION,   ///< an exception IFE does not throw reached a public function
     SYSTEM_ERROR,           ///< the operating system refused a resource (a thread that would not start)
+    OUTPUT_TOO_SMALL,       ///< the caller's output span cannot hold what the call returns
+    // Added 2026-12-03 (R-10.20.20), the first Builder call to return a
+    // Result; R-9 moves the rest of the Builder onto them.
+    BUILDER_FINALIZED,      ///< a write to a Builder after `finalize`
+    ARENA_EXHAUSTED,        ///< the Builder's arena cannot hold a claim; reserve a larger capacity
+    // Added 2026-12-03 (R-10.20.21), when the entropy-table lens returned
+    // Results.
+    NO_SUCH_ROW,            ///< an entropy-table row, or a symbol of one, the block does not hold
 };
 
 /// Access to a mapped Iris file: the identity every file-level operation takes.
@@ -175,6 +188,99 @@ Result               IFE_EXPORT is_iris_slide_file      (const FileAccessInfo&) 
  * This performs a tree validation of objects and sub-objects to ensure their offsets properly.
  */
 Result               IFE_EXPORT validate_file_structure (const FileAccessInfo&) noexcept;
+
+/// One tile's VQ index stream as its rANS lane runs, each coded under the
+/// specification's `cipher_rans` parameters by the caller's coder; the Builder
+/// frames them as given. Empty to omit the tile's stream, which then decodes as
+/// codebook entry 0 throughout.
+using CipherTileLanes = std::span<const std::span<const BYTE>>;
+
+/// A codebook, its entropy table and the index stream of every tile of its
+/// entry's layers, for `Builder::append_cipher` (spec, Cipher Codebook to
+/// Cipher Stream Offsets Array).
+struct IFE_EXPORT CipherCodebookInfo {
+    uint32_t                   k     = 0;    ///< entries, entry 0 included
+    uint16_t                   d     = 0;    ///< values in each entry
+    constants::CodebookRoles   role  = constants::CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL;
+    constants::CodebookDtypes  dtype = constants::CodebookDtypes::CODEBOOK_INT8;
+    float                      multiplier = 1.0f; ///< from an int8 value to the value it represents (MULTIPLIER); 1.0 for any other DTYPE
+    std::span<const BYTE>      values;       ///< K x D values of DTYPE, entry 0 all zero
+    uint8_t                    precision = 16;   ///< probability bits of the entropy table
+    std::span<const uint16_t>  frequencies;  ///< ROWS x K, each row summing to 2^precision
+    std::span<const CipherTileLanes> tiles;  ///< one a tile of the entry's layers, in tile offsets order
+};
+
+/// One entry of the codec cipher `Builder::append_cipher` lays out: the layers
+/// it serves and the blocks they use (spec, Cipher Entries Array). Entries
+/// passing the same model bytes, by address and length, with one contract,
+/// share one model block.
+struct IFE_EXPORT CipherEntryInfo {
+    uint16_t firstLayer = 0;   ///< the lowest-resolution layer this entry serves
+    uint16_t lastLayer  = 0;   ///< the highest-resolution layer this entry serves
+    constants::ModelContracts contract = constants::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS;
+    std::span<const BYTE> model;     ///< the ONNX model bytes, stored verbatim
+    const CipherCodebookInfo* codebook = nullptr;   ///< none: an ONNX model alone
+};
+
+/// One cipher entry and the blocks it names, zero-copy, from
+/// `Parser::cipher_entry` (spec, Cipher Entries Array). Every span points into
+/// the parser's mapping and is valid while the mapping is; a multi-byte value
+/// in one is little-endian, read with `Iris::File::load` ("IFE_Bytes.hpp"). A
+/// slot the entry leaves empty is std::nullopt.
+struct IFE_EXPORT CipherEntryView {
+    /// The model the entry's layers run (spec, Cipher ONNX Model).
+    struct Model {
+        constants::ModelContracts contract = constants::ModelContracts::MODEL_CONTRACT_UNDEFINED;
+        std::span<const BYTE>     bytes;   ///< a serialized ONNX ModelProto, verbatim
+    };
+    /// The codebook a VQ index names an entry of (spec, Cipher Codebook).
+    struct Codebook {
+        uint32_t                  k     = 0;    ///< entries, entry 0 included
+        uint16_t                  d     = 0;    ///< values in each entry
+        constants::CodebookRoles  role  = constants::CodebookRoles::CODEBOOK_ROLE_UNDEFINED;
+        constants::CodebookDtypes dtype = constants::CodebookDtypes::CODEBOOK_DTYPE_UNDEFINED;
+        float                     multiplier = 0.0f; ///< from an int8 value to the value it represents (MULTIPLIER)
+        std::span<const BYTE>     values;       ///< K x D values of DTYPE, entry by entry
+    };
+    /// The probability tables the entry's streams are coded against (spec,
+    /// Cipher Entropy Tables).
+    /// A lens over the block's payload as validated, so a read builds nothing
+    /// (D14): the accessors find a row in place.
+    struct IFE_EXPORT EntropyTables {
+        uint8_t  precision = 0;   ///< each row sums to 2^precision
+        uint16_t rowCount  = 0;   ///< ROWS; a VQ index stream codes with row 0
+        /// Each row's u32 symbol count, then every row's u16 frequencies, each
+        /// row its own length.
+        std::span<const BYTE> payload;
+        /// Row @p r's symbol count, through @p count. NO_SUCH_ROW past
+        /// `rowCount`; PAYLOAD_OVERRUN where the payload is shorter than its
+        /// counts say, which a view the Parser handed out never is.
+        [[nodiscard]] Result symbols(uint16_t r, uint32_t& count) const noexcept;
+        /// Row @p r's frequencies, a little-endian u16 for each symbol, through
+        /// @p frequencies. Refuses as `symbols` does.
+        [[nodiscard]] Result row(uint16_t r, std::span<const BYTE>& frequencies) const noexcept;
+        /// Symbol @p s's frequency in row @p r, through @p value.
+        /// NO_SUCH_ROW past the rows or past the row's symbols.
+        [[nodiscard]] Result frequency(uint16_t r, uint32_t s, uint16_t& value) const noexcept;
+    };
+    uint16_t firstLayer = 0;   ///< the lowest-resolution layer the entry serves
+    uint16_t lastLayer  = 0;   ///< the highest-resolution layer the entry serves
+    std::optional<Model>         model;
+    std::optional<Codebook>      codebook;
+    std::optional<EntropyTables> entropyTables;
+    /// The format of the entry's cipher streams, whose lanes
+    /// `Parser::cipher_lanes` hands out.
+    std::optional<constants::CipherStreams> streams;
+};
+
+/// Where `Builder::append_cipher` laid a cipher down: the run from `at`, CIPHER
+/// first, then the tiles' cipher streams, `total` bytes in all. `runSize` is
+/// the run alone, FILE_SUMMARY's CIPHER_RUN_SIZE.
+struct IFE_EXPORT CipherRunPlacement {
+    Offset at      = ::Iris::File::constants::NULL_OFFSET;
+    Size   runSize = 0;
+    Size   total   = 0;
+};
 
 /**
  * @brief Abstract the Iris file structure into memory for quick data access,
@@ -268,6 +374,29 @@ public:
     /// slide does not have is NO_SUCH_TILE, naming the index.
     [[nodiscard]] Result tile(uint32_t layer, uint32_t tile, std::span<const BYTE>& stream) const noexcept;
 
+    /// One tile's VQ index stream as its rANS lane runs, zero-copy: lane l's
+    /// run into @p lanes[l] and the lane count into @p count (spec, Cipher
+    /// Stream Offsets Array). A tile whose stream is omitted, or a slide with
+    /// no cipher stream offsets, gives @p count 0, an expected outcome: every
+    /// cell decodes as codebook entry 0. A stream with more lanes than
+    /// @p lanes holds is OUTPUT_TOO_SMALL, naming the count; a layer or tile
+    /// the slide does not have is NO_SUCH_TILE; a stream starting inside the
+    /// file header, or one its entry has no place for, is BAD_TILE_ENTRY.
+    /// Outputs are written only on success. A lane is handed out as framed: whether its run holds a state
+    /// and whole words the rANS decoder checks, under the specification's
+    /// cipher_rans parameters.
+    [[nodiscard]] Result cipher_lanes(uint32_t layer, uint32_t tile, std::span<std::span<const BYTE>> lanes,
+                                      uint8_t& count) const noexcept;
+
+    /// The cipher entry serving @p layer and the blocks it names, zero-copy,
+    /// into @p entry (spec, Cipher Entries Array). std::nullopt when the slide
+    /// has no cipher or no entry serves the layer, an expected outcome. A block
+    /// the entry names that does not validate, a codebook that is not K x D
+    /// values, or entropy tables that are not ROWS distributions is
+    /// CONFORMANCE, naming the entry and the fault; a layer the slide does not
+    /// have is NO_SUCH_TILE. @p entry is written only on success.
+    [[nodiscard]] Result cipher_entry(uint32_t layer, std::optional<CipherEntryView>& entry) const noexcept;
+
     /// How many focal planes the tile's stream carries, into @p planes: 1 on a
     /// single-plane layer, 0 for a NULL_TILE entry, otherwise the count its
     /// tile frame records (every stream of a Z-stacked layer is framed; the
@@ -323,6 +452,17 @@ struct IFE_EXPORT BuilderCreateInfo {
     /// Ignored for a Z-stacked layer, where every stream is framed regardless:
     /// the frame is the only place the format records a tile's plane count.
     bool                  tile_frames = true;
+    /// The caller's own arena to build on, in place of one the Builder makes:
+    /// a writable mapping, such as an encoder's of a slide it already wrote,
+    /// with room past its end. `capacity` and `filepath` are then the arena's
+    /// own and are ignored. The Builder shares the mapping and never closes or
+    /// truncates it.
+    const ::Iris::Memory* memory = nullptr;
+    /// With `memory`: where the first claim lands, the slide's FILE_SIZE. The
+    /// bytes before it, the file header included, are the caller's, so
+    /// `finalize` and `seal` refuse on such a Builder; the caller writes its
+    /// header's fields and the file's length.
+    Offset                head = 0;
 };
 
 /// The tile pyramid, declared once before any tile is appended. The same shape
@@ -393,8 +533,11 @@ public:
     Builder(std::nullptr_t) noexcept {}
     Builder(std::shared_ptr<Builder_t> body) noexcept : Base(std::move(body)) {}
 
-    /** @brief Create a writer over a fresh arena. Throws if the arena cannot
-     *         be mapped. */
+    /** @brief Create a writer over a fresh arena, or over the caller's
+     *         (`BuilderCreateInfo::memory`) from its `head`. Throws if the
+     *         arena cannot be mapped, and std::invalid_argument for a caller's
+     *         arena that is not mapped or a head inside the file header or past
+     *         the arena. */
     static Builder create(const BuilderCreateInfo& info);
 
     /** @brief Declare the tile pyramid. Once, before any tile is appended.
@@ -468,6 +611,32 @@ public:
      *  @throws std::logic_error before `set_tile_table`, or for a tile that was
      *         never appended. Call once every append has joined. */
     std::vector<blocks::TileOffsetEntry> tile_offsets() const;
+    /**
+     * @brief Lay a slide's codec cipher down at the head, in one claim: CIPHER,
+     *        CIPHER_ENTRIES, then for each entry its ONNX model and, with a
+     *        codebook, its block, its entropy table and its cipher stream
+     *        offsets, then each tile's stream framed from its lane runs (spec,
+     *        Codec Cipher).
+     *
+     * Every block is filled in place, so each slot holds the offset its block
+     * takes. On a Builder over a slide already written
+     * (`BuilderCreateInfo::memory`) the caller then points
+     * TILE_TABLE.CIPHER_OFFSET at `at`, sets FILE_SUMMARY's CIPHER_RUN pair and
+     * FILE_SIZE, and validates with `validate_file_structure`, which also
+     * checks what the entries alone cannot: each entry's layers against the
+     * pyramid, and its codebook's tile count against those layers' tiles.
+     *
+     * @p placement is written only on success. Failures, each naming the
+     * offending value:
+     * - CONFORMANCE, before anything is claimed, for input that would break
+     *   the specification, naming the entry and what;
+     * - BUILDER_FINALIZED after `finalize`;
+     * - ARENA_EXHAUSTED when the arena cannot hold the run and its streams;
+     * - VALUE_TOO_WIDE, after the claim, when the run would end past the
+     *   40-bit offset range its stream entries hold.
+     */
+    [[nodiscard]] Result append_cipher(std::span<const CipherEntryInfo> entries,
+                                       CipherRunPlacement& placement) const noexcept;
 
     /** @brief The associated-image entries, in append order, as `append_image`
      *         recorded them — the source a caller composes `ImagesCreateInfo`

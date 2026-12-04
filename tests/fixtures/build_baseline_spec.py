@@ -55,12 +55,19 @@ def main() -> int:
     # A block whose every field group postdates the baseline did not exist at
     # 1.0 and is dropped whole, along with any offset field pointing at it —
     # a dangling points_to is a spec error, and rightly so.
+    # A block whose recovery tag postdates the baseline is dropped too: a
+    # block with no fields of its own (an array that declares only its entry,
+    # or an opaque byte array) has no field group to date it, and its tag is
+    # the one fact that does.
+    baseline_tags = set(constants["recovery_codes"]["ife_version"].get(BASELINE, {}))
     dropped = set()
     for name, block in fields["blocks"].items():
         if name.startswith("//"):
             continue
         groups = block.get("fields", {}).get("ife_version", {})
         if groups and not any(v == BASELINE for v in groups):
+            dropped.add(name)
+        if block.get("recovery_tag") not in baseline_tags:
             dropped.add(name)
     for name in dropped:
         del fields["blocks"][name]

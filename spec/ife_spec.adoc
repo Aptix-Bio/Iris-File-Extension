@@ -10,9 +10,10 @@
 :xrefstyle: full
 :icons: font
 :source-highlighter: rouge
+:stem: latexmath
 // Where the generated tables live: generate_IFE.py's default, a build
-// product. spec/build_document.sh overrides it on the command line with the
-// directory it generated into.
+// product. cmake/build_document.cmake overrides it on the command line with
+// the directory it generated into.
 :generated: ../build/generated_docs
 include::{generated}/attributes.adoc[]
 
@@ -394,6 +395,13 @@ the file header, one dependent request at a time.
 * Each SIZE field *shall* encode the byte length of the block its OFFSET
   names, its header and payload together. ICC_PROFILE_SIZE *shall* be zero
   where ICC_PROFILE_OFFSET is NULL_OFFSET.
+* CIPHER_RUN_OFFSET *shall* equal the tile table's CIPHER_OFFSET, and
+  CIPHER_RUN_SIZE *shall* encode the length of a range beginning there that
+  holds the codec cipher and its entries array (<<ife-cipher>>).
+  CIPHER_RUN_SIZE *shall* be zero where CIPHER_RUN_OFFSET is NULL_OFFSET.
+* A reader *shall* use the cipher run in place of the individual block
+  ranges only when every block the cipher's entries name lies inside it, and
+  otherwise *shall* read each block at the offset its entry's slot gives.
 * The offset chain from the file header is authoritative. A reader that uses
   the summary *shall* compare each OFFSET with the one the chain records, all
   of which lie in the blocks it has then read, and on any disagreement *shall*
@@ -427,8 +435,10 @@ include::{generated}/constants/tile_encodings.adoc[]
   information is unavailable.
 +
 include::{generated}/constants/pixel_formats.adoc[]
-* CIPHER_OFFSET *shall* be NULL_OFFSET unless the tile encoding is
-  TILE_ENCODING_IRIS.
+* CIPHER_OFFSET *shall* contain a valid offset to the codec cipher
+  (<<ife-cipher>>) or NULL_OFFSET when the slide carries none. Any tile
+  encoding may carry one. IFE version 1.0 required NULL_OFFSET unless the
+  encoding was TILE_ENCODING_IRIS; version 1.1 removes that requirement.
 * TILE_OFFSETS_OFFSET *shall* contain a valid offset to the tile offsets
   array.
 * LAYER_EXTENTS_OFFSET *shall* contain a valid offset to the layer extents
@@ -463,8 +473,46 @@ reader implementation computes.
 
 include::{generated}/layout/CIPHER.adoc[]
 
-The codec cipher is a reserved data-block for future use in Iris Slide.
-Its offset in the tile table *shall* be encoded as NULL_OFFSET when unused.
+The codec cipher is __optional__. It holds what a decoder needs beyond the
+tile streams themselves: an ONNX model that corrects decoded tiles, a codebook
+of further corrections, the entropy tables that compressed streams are coded
+against, or the location of each tile's cipher stream. Every kind
+of payload is defined in this specification, so any reader can decode what a
+slide carries, whatever licence its encoder required. The block is a directory: its
+ENTRIES_OFFSET addresses an array of entries (<<ife-cipher-entries>>), each
+serving a range of layers and holding a slot for each block those layers use.
+
+In a file written under IFE version 1.0 the codec cipher was reserved: it is
+the universal header alone, and a reader treats it as carrying no entries.
+
+* ENTRIES_OFFSET *shall* contain a valid offset to the cipher entries array.
+* An encoder *should* write the codec cipher, its entries array and every
+  block an entry names back to back, beginning with the codec
+  cipher, and record that run in the file summary (<<ife-file-summary>>), so
+  that a reader fetching byte ranges reads them in one request. This
+  specification requires no block order: the entries locate every block
+  wherever it lies. The cipher streams are not part of the run.
+* A reader *shall* read the entries as <<ife-cipher-entries>> states and
+  *shall not* require any entry in order to draw tiles that the tile streams
+  alone decode. A reader *may* draw a slide's tiles without applying its
+  codec cipher.
+
+NOTE: An encoder that writes a codec cipher chooses its tile streams' quality
+expecting the cipher's entries to be applied, so a reader that draws the tile
+streams alone draws them at that quality, uncorrected.
+
+Each part of the codec cipher is optional, at three levels:
+
+. *No codec cipher.* TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET, and every tile
+  is drawn as its stream decodes.
+. *An ONNX model without a codebook.* An entry names an ONNX model, and its
+  other slots are NULL_OFFSET. Every tile it serves takes the model's
+  correction alone.
+. *A codebook with every tile's stream omitted.* Every OFFSET of the cipher
+  stream offsets array is NULL_TILE (<<ife-cipher-stream-offsets>>), and
+  every tile takes the model's correction alone. An encoder that uses no
+  codebook entry *should* omit the codebook, its tables and its stream
+  offsets, as in the level above, since they cost bytes and select nothing.
 
 [[ife-metadata]]
 ==== Metadata
@@ -726,7 +774,7 @@ defined by the AV1 Bitstream and Decoding Process Specification
 
 NOTE: This version does not specify which focal plane is coded as the key
 frame, nor how the decode order of a stream's shown frames maps to focal
-depth. Both are open as of 2026-11-25.
+depth.
 
 [[ife-tile-frame]]
 ===== The Tile Frame
@@ -1021,3 +1069,339 @@ include::{generated}/layout/ANNOTATION_GROUP_BYTES.adoc[]
   immediately precede the identifier sequence it describes.
 * The count *shall* encode the total byte size of the array: for each
   group, the label character bytes plus three bytes per member identifier.
+
+[[ife-cipher-entries]]
+==== Cipher Entries Array
+
+include::{generated}/layout/CIPHER_ENTRIES.adoc[]
+
+include::{generated}/layout/CIPHER_ENTRIES_entry.adoc[]
+
+Each entry serves the layers FIRST_LAYER to LAST_LAYER and holds a slot for
+each block those layers use. One block may fill a slot in more than one entry,
+as when one model serves two ranges of layers that use different codebooks.
+
+* FIRST_LAYER *shall* not exceed LAST_LAYER, and LAST_LAYER *shall* be less
+  than the number of layers (<<ife-layer-extents>>). An entry that serves
+  every layer encodes 0 and the index of the highest-resolution layer. Each
+  layer *shall* be served by one entry at most.
+* An entry *shall* name at least one block, and *shall* name a block only
+  with the blocks it is read through:
+** CODEBOOK_OFFSET *shall* be NULL_OFFSET unless ONNX_MODEL_OFFSET names a
+   model, since a codebook's values correct the model's output
+   (<<ife-cipher-codebook>>).
+** STREAM_OFFSETS_OFFSET *shall* be NULL_OFFSET unless ENTROPY_TABLES_OFFSET
+   names tables, since every cipher stream is coded against them
+   (<<ife-cipher-stream-offsets>>).
+** Stream offsets whose STREAM is CIPHER_STREAM_VQ_INDICES *shall* be named
+   only beside a codebook, since each symbol of a VQ index stream names one of
+   the codebook's entries (<<ife-cipher-vq-indices>>).
++
+ENTROPY_TABLES_OFFSET may name tables whatever the other slots hold.
+* A reader *may* skip any entry and draw the layers it serves from their tile
+  streams alone.
+
+[[ife-cipher-onnx-model]]
+==== Cipher ONNX Model
+
+include::{generated}/layout/CIPHER_ONNX_MODEL.adoc[]
+
+A small neural network that a viewer runs on each decoded tile of the layers
+its entry serves (<<ife-cipher-entries>>), to correct what the tile encoding
+lost. The encoder trains it on the slide that stores it. The model file
+occupies the COUNT bytes after the header, beginning at the block's offset
+plus the header size with no alignment.
+
+* The COUNT bytes *shall* be a valid ONNX model: a `ModelProto` serialised in
+  the protocol buffers binary encoding, as the ONNX specification defines it
+  (https://onnx.ai/onnx/repo-docs/IR.html[ONNX IR specification]). They
+  *shall* be stored unpadded and untransformed. This specification does not
+  interpret them and checks only that they lie inside the file.
+* CONTRACT *shall* name a model contract below. A contract states what the
+  model file cannot state for itself: the tensors a viewer passes in and reads
+  out, how a tile's pixels map onto them, and what the output means.
++
+include::{generated}/constants/model_contracts.adoc[]
+
+[[ife-model-contract-rgb-corrections]]
+===== Model contract RGB corrections
+
+Under MODEL_CONTRACT_RGB_CORRECTIONS the model takes decoded tiles and returns
+a correction for each red, green and blue value of each pixel. The model
+predicts a residual: the corrected tile is the decoded tile plus the model's
+output.
+
+[cols="2,3,2,5",options="header"]
+|===
+|Tensor |Shape |Element type |Holds
+
+|`tiles`, input |[_N_, 48, _L_/4, _L_/4] |binary16 |_N_ decoded tiles, each as its cells of 4 × 4 pixels
+|`corrections`, output |[_N_, 48, _L_/4, _L_/4] |binary16 |the correction for the value at the same index of `tiles`
+|===
+
+_N_ is the number of tiles the viewer passes in one call, and _L_ is the tile
+length (<<ife-tile-length>>). An entry *shall* name a model of this contract
+only for a slide whose tile length is a multiple of 4.
+
+*Pixel values.* The channels are those of FORMAT_R8G8B8
+(<<ife-tile-table>>): red (_c_ = 0), green (_c_ = 1) and blue (_c_ = 2). For
+the pixel at column _x_ and row _y_ of the tile, counted from its upper-left
+corner, the value latexmath:[p_c(x, y)] is:
+
+* for a TILE_ENCODING_AV1 tile, the BT.601 full-range conversion of its luma
+  and chroma samples to red, green and blue, clamped to 0 to 1, with no
+  rounding to 8 bits;
+* for a tile of any other encoding, its value decoded to FORMAT_R8G8B8,
+  divided by 255;
+
+rounded to the nearest binary16 value, ties to even.
+
+*Cells.* The tile is divided into cells of 4 × 4 pixels, and each cell is one
+position of the tensors' last two axes. The pixel at (_x_, _y_) lies in cell
+latexmath:[(\lfloor x/4 \rfloor, \lfloor y/4 \rfloor)], and its channel _c_ is channel _k_ of that cell:
+
+[latexmath]
+++++
+\texttt{tiles}\big[\,n,\; k,\; \lfloor y/4 \rfloor,\; \lfloor x/4 \rfloor\,\big] = p_c(x, y),
+\qquad
+k = 3\,\big(4\,(y \bmod 4) + (x \bmod 4)\big) + c
+++++
+
+A cell's 48 channels therefore hold its 16 pixels row by row from its
+upper-left pixel, each pixel's red, green and blue in that order: channel 0 is
+the red of the cell's upper-left pixel, and channel 47 the blue of its
+lower-right pixel.
+
+*Output.* The model's correction for a value sits at the same index in
+`corrections`, written latexmath:[o_k] for channel _k_ of the value's cell.
+The corrected value is the input plus the correction, clamped to 0 to 1:
+
+[latexmath]
+++++
+p'_c(x, y) = \min\!\Big(1,\; \max\!\big(0,\; p_c(x, y) + o_k\big)\Big)
+++++
+
+A codebook in the same entry adds its own term before the clamp
+(<<ife-cipher-codebook>>).
+
+[[ife-cipher-codebook]]
+==== Cipher Codebook
+
+include::{generated}/layout/CIPHER_CODEBOOK.adoc[]
+
+A list of K small corrections, called entries, each of D values. Each cell of
+a tile takes one entry, which the viewer adds after the model's correction.
+The model corrects what it can predict from the decoded tile; a codebook entry
+carries part of what it cannot, chosen by the encoder, which holds the
+original tile. The entry each cell takes is named by the tile's cipher stream
+(<<ife-cipher-stream-offsets>>).
+
+The entries follow the header one after another, D values each, every value
+stored as DTYPE names. COUNT is their length in bytes.
+
+* K *shall* be at least 2 and D at least 1, and COUNT *shall* equal K × D
+  times the byte width of DTYPE: 1 for CODEBOOK_INT8 and 2 for
+  CODEBOOK_FP16.
+* Entry 0 *shall* be all zero, so that a tile whose stream offset is
+  NULL_TILE takes no correction from the codebook.
+* ROLE *shall* name a codebook role and DTYPE a value type below. MULTIPLIER
+  *shall* be 1.0 unless DTYPE is CODEBOOK_INT8.
++
+--
+include::{generated}/constants/codebook_roles.adoc[]
+
+include::{generated}/constants/codebook_dtypes.adoc[]
+--
+
+Under CODEBOOK_ROLE_ADDED_AFTER_MODEL, with a model of
+MODEL_CONTRACT_RGB_CORRECTIONS (<<ife-model-contract-rgb-corrections>>), D
+*shall* be 48, and value _k_ of an entry corrects channel _k_ of a cell. Each
+value times MULTIPLIER is a correction in 8-bit units. Writing
+latexmath:[b_{e,k}] for value _k_ of entry _e_ as stored and _m_ for MULTIPLIER, a
+cell that takes entry _e_ is corrected to:
+
+[latexmath]
+++++
+p'_c(x, y) = \min\!\Big(1,\; \max\!\Big(0,\; p_c(x, y) + o_k + \frac{m\, b_{e,k}}{255}\Big)\Big)
+++++
+
+[[ife-cipher-entropy-tables]]
+==== Cipher Entropy Tables
+
+include::{generated}/layout/CIPHER_ENTROPY_TABLES.adoc[]
+
+The probability distributions that an entropy-coded stream is compressed
+against. The coder, range asymmetric numeral systems (rANS), spends few bits on
+a likely symbol and more on an unlikely one: a symbol of frequency
+latexmath:[f] costs about latexmath:[\log_2\!\big(2^{P} / f\big)] bits, where
+_P_ is PRECISION. The tables hold ROWS distributions, called rows, each over
+its own number of symbols. They give no meaning to a row or a symbol: the
+format of the stream that uses them names the row that codes each symbol and
+what the symbol stands for. A VQ index stream codes every cell with row 0,
+whose symbols are the numbers of the codebook's entries
+(<<ife-cipher-vq-indices>>).
+
+The COUNT bytes after the header hold two runs, one after the other:
+
+[cols="2,1,3,5",options="header"]
+|===
+|Element |Type |How many, in what order |Holds
+
+|latexmath:[\mathrm{SYMBOLS}_r] |u32 |ROWS of them, row 0 first |the number of symbols in row _r_, which are numbered 0 to latexmath:[\mathrm{SYMBOLS}_r - 1]
+|latexmath:[f_{r,s}] |u16 |latexmath:[\mathrm{SYMBOLS}_r] for each row, row 0 first, and symbol 0 first within a row |the frequency of symbol _s_ in row _r_
+|===
+
+Symbol _s_ of row _r_ has frequency latexmath:[f_{r,s}] and the probability
+
+[latexmath]
+++++
+\Pr\nolimits_r(s) = \frac{f_{r,s}}{2^{P}},
+\qquad
+\sum_{s=0}^{\mathrm{SYMBOLS}_r - 1} f_{r,s} = 2^{P},
+\qquad
+f_{r,s} \ge 1
+++++
+
+and COUNT is the length of the two runs:
+
+[latexmath]
+++++
+\mathrm{COUNT} = 4 \cdot \mathrm{ROWS} + 2 \sum_{r=0}^{\mathrm{ROWS}-1} \mathrm{SYMBOLS}_r
+++++
+
+For example, a codebook of four entries, chosen in the ratio 8 : 4 : 2 : 2,
+has tables of PRECISION 16, ROWS 1 and a COUNT of 12:
+
+[cols="1,2,1,4",options="header"]
+|===
+|Bytes |Element |Value |Means
+
+|0 to 3 |latexmath:[\mathrm{SYMBOLS}_0] |4 |row 0 has four symbols, codebook entries 0 to 3
+|4 to 5 |latexmath:[f_{0,0}] |32768 |entry 0 has probability 32768 / 65536 = 1/2
+|6 to 7 |latexmath:[f_{0,1}] |16384 |entry 1, 1/4
+|8 to 9 |latexmath:[f_{0,2}] |8192 |entry 2, 1/8
+|10 to 11 |latexmath:[f_{0,3}] |8192 |entry 3, 1/8
+|===
+
+* PRECISION *shall* be from 1 to 16, and ROWS at least 1.
+* Each latexmath:[\mathrm{SYMBOLS}_r] *shall* be at least 2, and COUNT
+  *shall* equal the length above.
+* Every frequency *shall* be at least 1, and each row's frequencies *shall*
+  sum to latexmath:[2^{\mathrm{PRECISION}}]. Every symbol is then codable,
+  and no frequency exceeds 65,535, so each fits its u16.
+
+[[ife-cipher-stream-offsets]]
+==== Cipher Stream Offsets Array
+
+include::{generated}/layout/CIPHER_STREAM_OFFSETS.adoc[]
+
+include::{generated}/layout/CIPHER_STREAM_OFFSETS_entry.adoc[]
+
+Where each tile's cipher stream lies. A cipher stream lists, compressed, the
+codebook entry each cell of the tile takes. The array holds one entry for each
+tile of its entry's layers, in the order and entry layout of the tile offsets
+array (<<ife-tile-offsets>>).
+
+* COUNT *shall* equal the number of tiles in its entry's layers. A tile's
+  stream offset is at the tile's place among those tiles, counted in the tile
+  offsets array's order from the first tile of FIRST_LAYER.
+* A stream that is not omitted *shall* start after the file header
+  (<<ife-file-header>>) and *shall* end inside the file: OFFSET at least the
+  size of the file header of the file's version, and OFFSET plus SIZE at most
+  the file's size in bytes. A reader *shall* refuse a stream placed otherwise.
+* An encoder *may* write each cipher stream directly after its tile's bytes,
+  so that one range request returns both, or after the cipher run, as an
+  encoder that adds a codec cipher to a slide already written does.
+* An encoder *may* omit any tile's cipher stream, for any reason, including
+  a stream that would cost more bytes than it gains. OFFSET *shall* be
+  NULL_TILE for a tile whose stream is omitted, and a reader *shall* decode
+  that tile as if every cell took entry 0, the all-zero codebook entry
+  (<<ife-cipher-codebook>>), so the tile takes the model's correction alone.
+  An array whose every OFFSET is NULL_TILE is valid.
+* STREAM *shall* name a cipher stream format below.
++
+include::{generated}/constants/cipher_streams.adoc[]
+
+[[ife-cipher-vq-indices]]
+===== VQ index streams
+
+Under CIPHER_STREAM_VQ_INDICES a stream holds one symbol for each cell of the
+tile: the number of the codebook entry the cell takes. The cells are numbered
+row by row from the upper left, so with latexmath:[W = L/4] cells in a row, _L_ the
+tile length, cell _i_ is
+the cell at column latexmath:[i \bmod W] and row latexmath:[\lfloor i / W \rfloor].
+
+The symbols are split into LANES interleaved lanes, so that a decoder can
+decode the lanes in parallel: cell _i_ is coded in lane latexmath:[i \bmod \mathrm{LANES}]. The
+stream is laid out as:
+
+[cols="2,2,6",options="header"]
+|===
+|Field |Type |Holds
+
+|LANES |u8 |the number of lanes, at least 1
+|LENGTHS |u32 × LANES |the length in bytes of each lane's run, in lane order
+|runs | |each lane's run, in lane order
+|===
+
+* LANES *shall* be at least 1, and an encoder *should* write 4.
+* The stream's SIZE *shall* equal the bytes of its fields:
++
+[latexmath]
+++++
+\mathrm{SIZE} = 1 + 4 \cdot \mathrm{LANES} + \sum_{l=0}^{\mathrm{LANES}-1} \mathrm{LENGTHS}_l
+++++
+
+Each lane is coded with range asymmetric numeral systems (rANS) against row 0
+of the entropy tables in its entry (<<ife-cipher-entropy-tables>>), under the
+coder's parameters below, so that any rANS decoder configured with them reads
+the lane as this section defines. A lane decodes from one number _x_, its
+state, of RANS_STATE_BITS bits. Each cell takes its symbol from the low
+PRECISION bits of _x_ and shrinks _x_; when _x_ falls below
+RANS_STATE_LOWER_BOUND, the lane reads RANS_REFILL_BITS more bits of its run
+into it. Below, latexmath:[S] is RANS_STATE_BITS, latexmath:[B] is
+RANS_STATE_LOWER_BOUND and latexmath:[R] is RANS_REFILL_BITS; they hold
+latexmath:[B = 2^{S-R}], and PRECISION is at most both latexmath:[R] and
+latexmath:[S-R], so one word read after a cell restores latexmath:[x \ge B].
+
+include::{generated}/constants/cipher_rans.adoc[]
+
+
+* Row 0 of the tables *shall* have K symbols, the K of the codebook in the
+  same entry (<<ife-cipher-codebook>>), and symbol _s_ is codebook entry _s_.
+* A lane's run *shall* be at least latexmath:[S/8] bytes long, and its length
+  less latexmath:[S/8] *shall* be a whole number of latexmath:[R/8]-byte words.
+  Its first latexmath:[S/8] bytes are the initial state _x_, a little-endian
+  integer of at least latexmath:[B]; reading continues after them.
+* For each cell of the lane, in order, with latexmath:[M = 2^{\mathrm{PRECISION}}] and
+  latexmath:[f_s = f_{0,s}] the frequency of symbol _s_ in row 0, the decoder
+  computes:
++
+[latexmath]
+++++
+\begin{aligned}
+c_s &= \textstyle\sum_{t<s} f_t \\
+\mathit{slot} &= x \bmod M \\
+s &= \text{the symbol with } c_s \le \mathit{slot} < c_s + f_s \\
+x &\leftarrow f_s \left\lfloor x / M \right\rfloor + \mathit{slot} - c_s \\
+x &\leftarrow 2^{R} x + w \quad \text{if } x < B
+\end{aligned}
+++++
++
+where _w_ is the run's next word, a little-endian integer of latexmath:[R/8]
+bytes, which *shall* lie inside the run. The cell's codebook entry is _s_.
+* After its last cell every lane *shall* hold latexmath:[x = B] with its run
+  read to the end, and a decoder *shall* otherwise treat the stream as corrupt.
+* A reader that does not decode the stream checks only its framing above
+  (LANES, LENGTHS and SIZE) and hands its lanes to a decoder as framed; the
+  rules of this list are the rANS coder's own, which a decoder configured from
+  the parameters above checks, so the file's framing does not depend on any
+  one coder's implementation.
+
+NOTE: An encoder starts each lane at latexmath:[x = B] and codes its cells
+last to first. Before coding _s_, if latexmath:[x \ge 2^{R} (B / M) f_s] it emits
+latexmath:[x \bmod 2^{R}] as a word and sets latexmath:[x \leftarrow \lfloor x / 2^{R} \rfloor];
+it then sets latexmath:[x \leftarrow \lfloor x / f_s \rfloor M + c_s + (x \bmod f_s)].
+The run is the final state followed by the emitted words in the reverse of the
+order they were emitted, so a lane of _m_ cells is at most
+latexmath:[S/8 + (R/8)\,m] bytes.

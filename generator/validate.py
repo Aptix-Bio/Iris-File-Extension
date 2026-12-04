@@ -39,7 +39,8 @@ remainder duplicates SpecError paths the model already raises.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterator
+from collections import deque
+from typing import Any, Iterator, TypeAlias
 
 from .model.layout import (
     _TYPE_WIDTH,
@@ -63,6 +64,10 @@ from .witness import witness
 # 0x5500 through 0x55FF. Tag 256 would be 0x5600 and would silently change the
 # prefix that makes the recovery scan's false-positive rate acceptable.
 MAX_RECOVERY_TAGS = 0x100
+
+# A JSON value as json.load returns it, the type of every node of a
+# specification document, so the walks below state their input instead of Any.
+Json: TypeAlias = dict[str, "Json"] | list["Json"] | str | int | float | bool | None
 
 def _entries(doc: dict[str, Any], key: str) -> dict[str, Any]:
     """Non-banner children of a mapping."""
@@ -134,6 +139,101 @@ def _narrative_anchors(narrative: str | None) -> set[str] | None:
     if narrative is None:
         return None
     return set(re.findall(r"^\[\[([A-Za-z0-9_-]+)\]\]", narrative, re.M))
+
+
+# A calendar date, year and month at least. A copyright's "2025-2026" is a range
+# of years, whose second number is no month, so it does not match.
+_DATE = re.compile(r"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])(?:-[0-3]\d)?\b")
+# The JSON keys whose strings the published document renders as prose.
+_PROSE_KEYS = frozenset({"description", "reason", "requirement", "errata", "specified_by"})
+
+
+# RTM Doc_02
+def _change_problems(label: Json, number: int, change: Json, anchors: set[str] | None) -> list[str]:
+    """What is wrong with one change of a revision: its text, and the sections it modifies.
+
+    `anchors` is None when the narrative was not supplied, and then a named
+    section is not checked against it.
+    """
+    text = change.get("text") if isinstance(change, dict) else None
+    sections = change.get("sections") if isinstance(change, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return [f"revision {label!r} change {number} is {change!r}; a change is an object "
+                "with its text and the sections it modifies"]
+    if not isinstance(sections, list) or not sections or \
+            not all(isinstance(s, str) and s for s in sections):
+        return [f"revision {label!r} change {number} names no section it modifies; list "
+                "the anchors of the sections a reader should read"]
+    if anchors is None:
+        return []
+    return [f"revision {label!r} change {number} names section {section!r}, "
+            "which the specification narrative does not anchor"
+            for section in sections if section not in anchors]
+
+
+# RTM Doc_03
+def _json_prose(name: str, document: Json) -> Iterator[tuple[str, str]]:
+    """Each string the published document renders as prose, with its path.
+
+    The documents nest blocks, version groups, fields and members to no fixed
+    depth, so the walk is a FIFO queue, breadth first: the pending nodes are
+    data, and a deep document cannot exhaust the call stack.
+    """
+    pending: deque[tuple[str, Json]] = deque([(name, document)])
+    while pending:
+        path, value = pending.popleft()
+        if isinstance(value, list):
+            pending.extend((f"{path}[{i}]", child) for i, child in enumerate(value))
+            continue
+        if not isinstance(value, dict):
+            continue
+        for key, child in value.items():
+            if isinstance(child, str) and key in _PROSE_KEYS:
+                yield f"{path}.{key}", child
+            elif isinstance(child, (dict, list)):
+                pending.append((f"{path}.{key}", child))
+
+
+# RTM Doc_03
+def _dated_text(fields_doc: dict[str, Json], constants_doc: dict[str, Json],
+                header_doc: dict[str, Json], narrative: str | None) -> list[str]:
+    """Where the specification's text carries a date (D38).
+
+    A decision's date, a change between drafts or an open question is
+    development: it lives in development/ARCHITECTURE.md and the plans. The
+    specification states a date only as a revision's ratification date, the
+    `date` of a revision entry, which this does not read. AsciiDoc comments are
+    never rendered, so a date in one is left to the author.
+    """
+    found: list[str] = []
+
+    def note(where: str, text: str) -> None:
+        match = _DATE.search(text)
+        if match:
+            found.append(f"{where} carries a date ({match.group(0)}); a decision's date belongs in "
+                         "development/ARCHITECTURE.md, and the specification states a date only as a "
+                         "revision's ratification date (D38)")
+
+    revisions = header_doc.get("revisions")
+    for entry in (e for e in (revisions if isinstance(revisions, list) else []) if isinstance(e, dict)):
+        label = entry.get("version")
+        summary = entry.get("summary")
+        if isinstance(summary, str):
+            note(f"revision {label!r} summary", summary)
+        changes = entry.get("changes")
+        for number, change in enumerate(changes if isinstance(changes, list) else [], 1):
+            text = change.get("text") if isinstance(change, dict) else None
+            if isinstance(text, str):
+                note(f"revision {label!r} change {number}", text)
+
+    for name, document in (("ife_fields.json", fields_doc), ("ife_constants.json", constants_doc)):
+        for where, text in _json_prose(name, document):
+            note(where, text)
+
+    for number, line in enumerate((narrative or "").splitlines(), 1):
+        if not line.lstrip().startswith("//"):
+            note(f"ife_spec.adoc line {number}", line)
+    return found
 
 
 # Identifiers that are *macros* on a supported platform. A macro is expanded by
@@ -641,6 +741,9 @@ def validate(
     if not revisions:
         problems.append("ife_header.json declares no revisions; every published version needs one")
     seen_versions: set[str] = set()
+    # The narrative's declared anchors, read once: the revisions' changes name
+    # them, and the anchor checks below need them too.
+    anchors = _narrative_anchors(narrative)
     for entry in revisions:
         label = entry.get("version")
         if label is None:
@@ -654,11 +757,17 @@ def validate(
         if not entry.get("summary"):
             problems.append(f"revision {label!r} summarises no changes")
         # The major points, one per bullet, in the order a reader meets them
-        # (D34, SB-1.9, RTM Doc_02): optional, and a list of sentences when
-        # present, since the document and the release notes both render it.
+        # (D34, SB-1.9, RTM Doc_02): optional, and when present each change is
+        # its text and the sections it modifies, the anchors a reader looks
+        # under (amended 2026-12-02, R-10.20), since the document and the
+        # release notes both render it.
         changes = entry.get("changes", [])
-        if not isinstance(changes, list) or not all(isinstance(c, str) and c.strip() for c in changes):
-            problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of non-empty sentences")
+        if not isinstance(changes, list):
+            problems.append(f"revision {label!r} has changes {changes!r}; changes is a list of changes, "
+                            "each its text and the sections it modifies")
+            changes = []
+        for number, change in enumerate(changes, 1):
+            problems.extend(_change_problems(label, number, change, anchors))
         if entry.get("status") == "ratified" and not entry.get("date"):
             problems.append(
                 f"revision {label!r} is marked ratified but states no date; a ratified "
@@ -680,8 +789,9 @@ def validate(
             f"it (found: {', '.join(sorted(seen_versions))})"
         )
 
-    # Both anchor checks below need the narrative's declared anchors.
-    anchors = _narrative_anchors(narrative)
+    # The specification carries no development history (D38): no date but a
+    # revision's ratification.
+    problems.extend(_dated_text(fields_doc, constants_doc, document, narrative))
 
     # ---- 6a. every block has a section for a points_to link to reach ----- #
     # The layout tables render each points_to field as a cross-reference to the

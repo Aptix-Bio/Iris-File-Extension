@@ -74,9 +74,9 @@ the semantic layer: `validate_file_structure`, `abstract_file_structure`,
 One file per item, as the Vulkan specification is assembled: `spec/ife_spec.adoc`
 includes exactly what it needs with Asciidoctor's native `include::`, so
 moving a section never drags an unrelated table along, and no preprocessor or
-bespoke anchor syntax exists anywhere in the pipeline. `spec/build_document.sh
-[output-dir] [docs-dir]` regenerates the tables and renders the document
-(`asciidoctor`, and `asciidoctor-pdf` for the PDF, Ruby >= 3.2).
+bespoke anchor syntax exists anywhere in the pipeline. `cmake [-DOUT=<dir>]
+[-DDOCS=<dir>] -P cmake/build_document.cmake` regenerates the tables and renders
+the document (`asciidoctor`, and `asciidoctor-pdf` for the PDF, Ruby >= 3.2).
 
 `--check` is **parity, not byte-equality** (XP-2): every generated file's
 banner carries the wire-witness sha256, and `--check` compares that against a
@@ -102,7 +102,7 @@ the JSON is versioned append-only.
 | `--check` | — | Fail (exit 1) if any generated file's banner witness hash mismatches the current spec (parity, not byte-equality) or the committed witness is stale |
 
 CMakeLists.txt, `tests/tests.cmake`, the Bazel genrules,
-`spec/build_document.sh` and CI invoke exactly this interface; changing flags
+`cmake/build_document.cmake` and CI invoke exactly this interface; changing flags
 requires updating them in the same change. `-d` defaults to the repository
 holding the package, so `generate_IFE.py` runs by path from any directory;
 the Bazel genrules pass `-d .`, the execution root their paths are relative

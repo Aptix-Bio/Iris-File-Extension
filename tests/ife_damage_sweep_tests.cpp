@@ -29,8 +29,9 @@
  *      checks before reading, so it may not pass what the abstraction refuses;
  *   4. an abstraction that is returned hands out only ranges inside the file:
  *      every tile entry that is not NULL_TILE, and every image;
- *   5. the Parser's spans lie inside the mapping, and tile_planes() answers
- *      for every tile the abstraction accepted;
+ *   5. the Parser's spans lie inside the mapping, tile_planes() answers for
+ *      every tile the abstraction accepted, and cipher_lanes() and
+ *      cipher_entry() answer for every tile and layer of a file that validated;
  *   6. the sweep actually damages things (a harness that corrupts nothing
  *      passes everything).
  *
@@ -42,8 +43,10 @@
 #include "ife_builder_fixture.hpp"
 #include "ife_corpus_path.hpp"
 
+#include <array>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -91,8 +94,33 @@ void check_abstraction(const Abstraction::File& file, Size file_size) {
         IFE_CHECK(inside(image.offset, image.byteSize, file_size));
 }
 
-/// Invariant 5: the Parser's handles over the same bytes.
-void check_parser(const std::vector<BYTE>& f) {
+// RTM Cipher_02
+/// Whether the first @p count of @p lanes lie inside @p f.
+bool lanes_inside(std::span<const std::span<const BYTE>> lanes, std::uint8_t count, const std::vector<BYTE>& f) {
+    for (std::uint8_t i = 0; i < count; ++i)
+        if (!inside(lanes[i], f)) return false;
+    return true;
+}
+
+// RTM Cipher_02
+/// Whether every block @p entry hands out lies inside @p f, each entropy-table
+/// row read through the lens, which refuses none of a served entry's rows.
+bool entry_inside(const CipherEntryView& entry, const std::vector<BYTE>& f) {
+    if (entry.model && !inside(entry.model->bytes, f)) return false;
+    if (entry.codebook && !inside(entry.codebook->values, f)) return false;
+    if (!entry.entropyTables) return true;
+    for (std::uint16_t r = 0; r < entry.entropyTables->rowCount; ++r) {
+        std::span<const BYTE> row;
+        const Result read = entry.entropyTables->row(r, row);
+        if (read.failed()) return false;
+        if (!inside(row, f)) return false;
+    }
+    return true;
+}
+
+/// Invariant 5: the Parser's handles over the same bytes. `valid` is whether
+/// validate_file_structure passed, which is the gate cipher_lanes answers to.
+void check_parser(const std::vector<BYTE>& f, bool valid) {
     const Parser parser(FileAccessInfo{f.data(), f.size()});
     const Abstraction::File* file = nullptr;
     if (parser.abstraction(file).failed()) return;   // refused: already counted by the caller
@@ -114,6 +142,35 @@ void check_parser(const std::vector<BYTE>& f) {
                 ++g_failures;
             }
         }
+    // The cipher's lanes: inside the mapping whenever handed out, and every
+    // tile answered when the file validated, since validation checks every
+    // stream's lanes before the Parser slices them. A damaged cipher in a
+    // file that failed validation may be refused.
+    std::array<std::span<const BYTE>, 255> lanes{};
+    for (std::uint32_t l = 0; l < file->tileTable.layers.size(); ++l)
+        for (std::uint32_t t = 0; t < file->tileTable.layers[l].size(); ++t) {
+            std::uint8_t count = 0;
+            const Result read = parser.cipher_lanes(l, t, lanes, count);
+            if (read.succeeded()) {
+                IFE_CHECK(lanes_inside(lanes, count, f));
+            } else if (valid) {
+                std::fprintf(stderr, "FAIL: the file validated, then layer %u, tile %u's lanes were refused: %s\n",
+                             l, t, read.message.c_str());
+                ++g_failures;
+            }
+        }
+    // Each layer's cipher entry, under the same promise.
+    for (std::uint32_t l = 0; l < file->tileTable.layers.size(); ++l) {
+        std::optional<CipherEntryView> entry;
+        const Result read = parser.cipher_entry(l, entry);
+        if (read.succeeded() && entry) {
+            IFE_CHECK(entry_inside(*entry, f));
+        } else if (read.failed() && valid) {
+            std::fprintf(stderr, "FAIL: the file validated, then layer %u's cipher entry was refused: %s\n",
+                         l, read.message.c_str());
+            ++g_failures;
+        }
+    }
     for (const auto& [label, image] : file->images) {
         const Result read = parser.image(label, stream);
         IFE_CHECK(read.succeeded() && inside(stream, f));
@@ -136,7 +193,7 @@ bool read_path(const std::vector<BYTE>& f, Tally& tally) {
     Abstraction::File file;
     const bool read = abstract_file_structure(info, file).succeeded();
     if (read) check_abstraction(file, f.size());
-    check_parser(f);
+    check_parser(f, valid);
     IFE_CHECK(read || !valid);   // invariant 3
 
     tally.validated  += valid;
@@ -183,7 +240,7 @@ int main(int argc, char** argv) {
     const std::string corpus = ife_corpus_dir(argv[1]);
 
     Tally t;
-    for (const char* name : {"cipher_iris.test_slide", "v1_0_witness.test_slide",
+    for (const char* name : {"v1_0_witness.test_slide",
                              "v1_1_witness.test_slide"})
         sweep(name, ife_load_fixture(corpus, name), t);
     sweep("the Builder fixture", ife_builder_fixture(), t);

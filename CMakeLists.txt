@@ -229,7 +229,9 @@ list(APPEND IFE_Dependencies Threads::Threads)
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 set(IFE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_source")
 set(IFE_DOCS_DIR      "${CMAKE_CURRENT_BINARY_DIR}/generated_docs")
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# 3.10: the generator's JSON type alias is a runtime union (generator/validate.py),
+# so an older interpreter is refused here by version, before the generator fails at import.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 execute_process(
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/generate_IFE.py
             --out-dir ${IFE_GENERATED_DIR}

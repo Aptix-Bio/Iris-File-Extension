@@ -251,6 +251,28 @@ if(IFE_BUILD_TESTS)
     target_link_libraries(ife_builder_tests PRIVATE ${IFE_Dependencies})
     add_test(NAME ife_builder_tests COMMAND ife_builder_tests)
 
+    # The codec cipher (R-10.20): its three levels of optionality and every
+    # cross-block rule validate_file_structure enforces on its directory, on
+    # stub slides the Builder writes.
+    add_executable(
+        ife_cipher_tests
+        ${PROJECT_SOURCE_DIR}/tests/ife_cipher_tests.cpp
+        ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
+        ${IFE_SOURCE_DIR}/IFE_Builder.cpp
+        ${IFE_SOURCE_DIR}/IFE_Parser.cpp
+        ${IFE_SOURCE_DIR}/IFE_Window.cpp
+        ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
+    )
+    target_include_directories(
+        ife_cipher_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                ${irisheaders_SOURCE_DIR}/include
+                                ${irisheaders_SOURCE_DIR}/priv
+    )
+    target_compile_features(ife_cipher_tests PRIVATE cxx_std_20)
+    target_link_libraries(ife_cipher_tests PRIVATE ${IFE_Dependencies})
+    add_test(NAME ife_cipher_tests COMMAND ife_cipher_tests)
+
     # The Builder's application tier: set_tile_table / append_tile (threads,
     # any order) / append_null_tile / append_image / finalize, read back.
     add_executable(
@@ -329,6 +351,7 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Recovery.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
+        ${IFE_SOURCE_DIR}/IFE_Parser.cpp
         ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
@@ -569,6 +592,13 @@ if(IFE_BUILD_TESTS)
         NAME ife_generator_revision_changes
         COMMAND ${Python3_EXECUTABLE}
                 ${PROJECT_SOURCE_DIR}/tests/generator/test_revision_changes.py
+    )
+
+    # The specification carries no date but a revision's ratification (D38).
+    add_test(
+        NAME ife_generator_spec_dates
+        COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/generator/test_spec_dates.py
     )
 
     # The generated layer is a build product: this build compiles it from its

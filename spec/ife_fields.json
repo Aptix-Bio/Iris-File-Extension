@@ -243,7 +243,7 @@
               "type": "offset",
               "points_to": "CIPHER",
               "nullable": true,
-              "description": "Offset of the codec cipher block (reserved for Iris Slide)."
+              "description": "Offset of the codec cipher, the directory of a decoder's ONNX models, codebooks, tables and per-tile cipher streams, or NULL_OFFSET when the slide carries none."
             },
             {
               "name": "TILE_OFFSETS_OFFSET",
@@ -283,11 +283,25 @@
     "CIPHER": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_CIPHER",
-      "unspecified": "reserved",
-      "description": "Reserved for future use by Iris Slide. The block is claimed so its recovery tag and position in the inventory are fixed; encoders write nothing beyond the universal header and readers ignore its contents. TILE_TABLE.CIPHER_OFFSET is nullable and is NULL_OFFSET in every file written to date.",
+      "description": "The slide's decode-side data: a directory of entries, each serving a range of layers with a slot for each block those layers use, an ONNX model that corrects decoded tiles, a codebook of further corrections, the entropy tables that compressed streams are coded against and the offsets of the per-tile cipher streams, every block defined openly here so that any reader can decode what it carries. Any tile encoding may carry it, and TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET when a slide carries none. In IFE 1.0 the block was reserved and is the universal header alone.",
       "fields": {
         "ife_version": {
-          "1.0": []
+          "1.0": [],
+          "1.1": [
+            {
+              "name": "ENTRIES_OFFSET",
+              "type": "offset",
+              "points_to": "CIPHER_ENTRIES",
+              "nullable": false,
+              "description": "Offset of the cipher entries array, which lists, for each range of layers, the blocks a viewer uses to correct those layers' decoded tiles.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher",
+                "non_null": true,
+                "requirement": "contain the file offset location of a valid cipher entries array"
+              }
+            }
+          ]
         }
       }
     },
@@ -797,7 +811,7 @@
     "FILE_SUMMARY": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_FILE_SUMMARY",
-      "description": "The offset and size of each block a reader needs before it renders the first tiles: the tile table, the layer extents, the tile offsets, the metadata and the colour profile. A reader that fetches byte ranges, from an object store or a network share, can read the file header and this block in its first request and every listed block in its second, then stream tiles; an encoder should place this block immediately after the file header, and the listed blocks next to one another, so those reads are one range each, but IFE requires no block order and every range here is exact wherever the blocks lie. Each pair repeats a location the file records elsewhere, so a reader that ignores this block, or a file without one, reaches every block through the file header's offsets as before. The block has a fixed size, so an encoder reserves it when it starts writing and fills it at finalisation.",
+      "description": "The offset and size of each block a reader needs before it renders the first tiles: the tile table, the layer extents, the tile offsets, the metadata, the colour profile and the codec cipher with its payloads. A reader that fetches byte ranges, from an object store or a network share, can read the file header and this block in its first request and every listed block in its second, then stream tiles; an encoder should place this block immediately after the file header, and the listed blocks next to one another, so those reads are one range each, but IFE requires no block order and every range here is exact wherever the blocks lie. Each pair repeats a location the file records elsewhere, so a reader that ignores this block, or a file without one, reaches every block through the file header's offsets as before. The block has a fixed size, so an encoder reserves it when it starts writing and fills it at finalisation.",
       "fields": {
         "ife_version": {
           "1.1": [
@@ -860,8 +874,232 @@
               "name": "ICC_PROFILE_SIZE",
               "type": "u64",
               "description": "Byte length of the ICC_PROFILE block, its header and payload together, so ICC_PROFILE_OFFSET and ICC_PROFILE_SIZE are the exact range a reader requests for it, or zero when it is not encoded."
+            },
+            {
+              "name": "CIPHER_RUN_OFFSET",
+              "type": "offset",
+              "points_to": "CIPHER",
+              "nullable": true,
+              "description": "Offset of the cipher run, which begins at the CIPHER block and is meant to hold it, its entries array and every payload block they address; NULL_OFFSET when no CIPHER block is encoded."
+            },
+            {
+              "name": "CIPHER_RUN_SIZE",
+              "type": "u64",
+              "description": "Byte length of the cipher run, so CIPHER_RUN_OFFSET and CIPHER_RUN_SIZE are one range a reader requests for the ONNX model, codebook, tables and stream offsets; zero when no CIPHER block is encoded. A reader uses the range only when every block the entries name lies inside it."
             }
           ]
+        }
+      }
+    },
+    "// MARK: - CIPHER": "The cipher directory and the payload blocks it addresses, in recovery-tag order after the file summary.",
+    "CIPHER_ENTRIES": {
+      "primitive": "ARRAY",
+      "recovery_tag": "RECOVER_CIPHER_ENTRIES",
+      "description": "The cipher directory: one entry for each range of layers the cipher serves, holding a slot for each block those layers use. A reader steps by STRIDE, so slots a later version appends are skipped by an earlier reader.",
+      "entry": {
+        "name": "CIPHER_ENTRY",
+        "fields": {
+          "ife_version": {
+            "1.1": [
+              {
+                "name": "FIRST_LAYER",
+                "type": "u16",
+                "description": "The lowest-resolution layer this entry serves, as an index into the layer extents array, where 0 is the lowest resolution."
+              },
+              {
+                "name": "LAST_LAYER",
+                "type": "u16",
+                "description": "The highest-resolution layer this entry serves, as an index into the layer extents array; at least FIRST_LAYER. The entry serves every layer from FIRST_LAYER to LAST_LAYER."
+              },
+              {
+                "name": "ONNX_MODEL_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_ONNX_MODEL",
+                "nullable": true,
+                "description": "Offset of the ONNX model a viewer runs on these layers' decoded tiles to correct them, or NULL_OFFSET when the entry has no model."
+              },
+              {
+                "name": "CODEBOOK_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_CODEBOOK",
+                "nullable": true,
+                "description": "Offset of the codebook, a list of small corrections from which each 4x4 pixel cell of a tile may take one, added after the model's; NULL_OFFSET when the entry has none. Requires a model."
+              },
+              {
+                "name": "ENTROPY_TABLES_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_ENTROPY_TABLES",
+                "nullable": true,
+                "description": "Offset of the entropy tables, the symbol frequencies against which these layers' compressed streams are coded; NULL_OFFSET when the entry has none."
+              },
+              {
+                "name": "STREAM_OFFSETS_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_STREAM_OFFSETS",
+                "nullable": true,
+                "description": "Offset of the array locating each of these layers' tiles' cipher streams, compressed against the entry's entropy tables; NULL_OFFSET when the entry has none. Requires entropy tables, and a codebook when the streams are VQ index streams."
+              }
+            ]
+          }
+        }
+      }
+    },
+    "CIPHER_ONNX_MODEL": {
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": "RECOVER_CIPHER_ONNX_MODEL",
+      "unspecified": "external",
+      "specified_by": "ONNX (Open Neural Network Exchange) model format",
+      "description": "A small neural network a viewer runs on each decoded tile of the layers its entry serves, to correct what the tile encoding lost; the encoder trains it on the slide that stores it. The ONNX model file follows this header unchanged.",
+      "fields": {
+        "ife_version": {
+          "1.1": [
+            {
+              "name": "CONTRACT",
+              "enum": "model_contracts",
+              "description": "The model contract the model follows: the names, shapes and meaning of the tensors a viewer passes in and reads out.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-onnx-model",
+                "enum_member": true,
+                "requirement": "name a model contract defined by this specification"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "CIPHER_CODEBOOK": {
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": "RECOVER_CIPHER_CODEBOOK",
+      "description": "A vector-quantisation codebook: K entries of D correction values, stored entry by entry after this header in the type DTYPE names. Each 4x4 pixel cell of a tile takes one entry, named by the tile's cipher stream, and the viewer adds it after the model's correction. Entry 0 is all zero.",
+      "fields": {
+        "ife_version": {
+          "1.1": [
+            {
+              "name": "K",
+              "type": "u32",
+              "description": "Number of entries, entry 0 included. Entry 0 is all zero: a cell that takes it is not corrected.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-codebook",
+                "minimum": 2,
+                "requirement": "encode the number of entries, which is at least two"
+              }
+            },
+            {
+              "name": "D",
+              "type": "u16",
+              "description": "Number of values in each entry, one for each value of a cell: 48 for a cell of 4x4 pixels of red, green and blue.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-codebook",
+                "minimum": 1,
+                "requirement": "encode the number of values in an entry, which is at least one"
+              }
+            },
+            {
+              "name": "ROLE",
+              "enum": "codebook_roles",
+              "description": "How a viewer applies the entry a cell takes.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-codebook",
+                "enum_member": true,
+                "requirement": "name a codebook role defined by this specification"
+              }
+            },
+            {
+              "name": "DTYPE",
+              "enum": "codebook_dtypes",
+              "description": "How each value is stored: a signed 8-bit integer multiplied by MULTIPLIER, or a 16-bit float.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-codebook",
+                "enum_member": true,
+                "requirement": "name a codebook value type defined by this specification"
+              }
+            },
+            {
+              "name": "MULTIPLIER",
+              "type": "f32",
+              "description": "The multiplier that turns a stored 8-bit integer into the value it represents; 1.0 when DTYPE is not CODEBOOK_INT8."
+            }
+          ]
+        }
+      }
+    },
+    "CIPHER_ENTROPY_TABLES": {
+      "primitive": "BYTE_ARRAY",
+      "recovery_tag": "RECOVER_CIPHER_ENTROPY_TABLES",
+      "description": "Static symbol frequencies for the rANS entropy coder: ROWS rows, each a probability distribution over its own number of symbols. After this header come ROWS u32 symbol counts, one for each row, then every row's u16 frequencies in row order; each row sums to two to the power PRECISION. The stream format that uses the tables names the row that codes each symbol: a VQ index stream codes every cell with row 0.",
+      "fields": {
+        "ife_version": {
+          "1.1": [
+            {
+              "name": "PRECISION",
+              "type": "u8",
+              "description": "The precision of every frequency: the frequencies of each row sum to two to the power PRECISION, so a frequency f gives its symbol the probability f divided by that sum.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-entropy-tables",
+                "minimum": 1,
+                "maximum": 16,
+                "requirement": "encode the probability bits, from 1 to 16"
+              }
+            },
+            {
+              "name": "ROWS",
+              "type": "u16",
+              "description": "Number of rows of frequencies. Each row is one probability distribution, and the stream format that uses the tables names the row that codes each symbol.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-entropy-tables",
+                "minimum": 1,
+                "requirement": "encode the number of rows, which is at least one"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "CIPHER_STREAM_OFFSETS": {
+      "primitive": "ARRAY",
+      "recovery_tag": "RECOVER_CIPHER_STREAM_OFFSETS",
+      "description": "Where each tile's cipher stream lies: for each tile of its entry's layers, in the tile offsets array's order and entry layout, the stream's offset and size. A cipher stream lists, compressed, the codebook entry each cell of the tile takes. It lies directly after its tile's bytes, so one range read returns both, or after the cipher run when the cipher was added to a slide already written.",
+      "fields": {
+        "ife_version": {
+          "1.1": [
+            {
+              "name": "STREAM",
+              "enum": "cipher_streams",
+              "description": "The format of every cipher stream this array locates.",
+              "conformance": {
+                "level": "shall",
+                "clause": "ife-cipher-stream-offsets",
+                "enum_member": true,
+                "requirement": "name a cipher stream format defined by this specification"
+              }
+            }
+          ]
+        }
+      },
+      "entry": {
+        "name": "CIPHER_STREAM_OFFSET",
+        "fields": {
+          "ife_version": {
+            "1.1": [
+              {
+                "name": "OFFSET",
+                "type": "u40",
+                "description": "Byte offset of the tile's cipher stream from the start of file, or NULL_TILE when the tile has none, in which case every cell of the tile takes codebook entry 0."
+              },
+              {
+                "name": "SIZE",
+                "type": "u24",
+                "description": "Byte length of the tile's cipher stream."
+              }
+            ]
+          }
         }
       }
     }

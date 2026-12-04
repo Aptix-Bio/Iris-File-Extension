@@ -54,6 +54,48 @@ struct AnnotationGroupSpec {
     std::vector<std::uint32_t> members;
 };
 
+/// The codec cipher the witness carries: one entry over its one layer with
+/// every slot filled (spec, Codec Cipher), its blocks written back to back and
+/// the tiles' cipher streams after them. Enum values are integers, as below:
+/// ModelContracts RGB_CORRECTIONS = 1, CodebookRoles ADDED_AFTER_MODEL = 1,
+/// CodebookDtypes INT8 = 1, CipherStreams VQ_INDICES = 1.
+struct CipherSpec {
+    std::uint16_t contract = 0;
+    std::string   model;          ///< the ONNX model's bytes: a stub, since IFE never parses them
+    std::uint32_t k = 0;          ///< codebook entries
+    std::uint16_t d = 0;          ///< values an entry: 48, the RGB contract's cell
+    std::uint8_t  role = 0;
+    std::uint8_t  dtype = 0;
+    float         multiplier = 0.f;
+    std::uint8_t  precision = 0;
+    /// The entropy tables' rows, each its own length. Row 0 codes the VQ
+    /// indices, so it has K symbols; row 1 is longer, so a reader that takes
+    /// every row for row 0's length reads it wrong.
+    std::vector<std::vector<std::uint16_t>> rows;
+    std::uint16_t stream_format = 0;
+    /// Each tile's cipher stream as its lanes' runs, in tile order, each run
+    /// its initial state then its words under the specification's
+    /// `cipher_rans` parameters; empty for a tile whose stream is omitted
+    /// (NULL_TILE).
+    std::vector<std::vector<std::vector<std::uint8_t>>> lanes;
+};
+
+/// Codebook value `v` of entry `e` as stored (int8). Entry 0 is all zero, as
+/// the specification requires; every other value differs by entry and by
+/// position, so a reader that slices at the wrong stride reads a wrong value.
+inline std::int8_t codebook_value(std::uint32_t e, std::uint32_t v) {
+    return static_cast<std::int8_t>(e == 0 ? 0 : e * 16 + v % 16);
+}
+
+/// A lane run written as hex, two digits a byte.
+inline std::vector<std::uint8_t> lane_from_hex(const std::string& hex) {
+    const auto digit = [](char c) { return static_cast<std::uint8_t>(c <= '9' ? c - '0' : c - 'a' + 10); };
+    std::vector<std::uint8_t> run(hex.size() / 2);
+    for (std::size_t i = 0; i < run.size(); ++i)
+        run[i] = static_cast<std::uint8_t>(digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]));
+    return run;
+}
+
 /// The values the fixture encodes, so a reader can assert against the inputs
 /// rather than against another reader. Enum values are integers: TileEncodings
 /// JPEG = 2, PixelFormats R8G8B8A8 = 4, MetadataFormats I2S = 1,
@@ -105,6 +147,7 @@ struct Expected {
 
     AnnotationSpec      annotation;
     AnnotationGroupSpec group;
+    CipherSpec          cipher;
 };
 
 /// The values the 1.1 witness encodes. Pure data, so any test that links the
@@ -152,6 +195,40 @@ inline Expected expectations() {
                             .parent     = NULL_ANNOTATION_ID,
                             .payload    = "SVG-ish annotation bytes"};
     e.group              = {.title = "Tumor front", .members = {1, 2}};
+    e.cipher.contract      = 1;   // ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS
+    e.cipher.model         = "ONNX model stub: IFE never parses these bytes";
+    e.cipher.k             = 4;
+    e.cipher.d             = 48;
+    e.cipher.role          = 1;   // CodebookRoles::CODEBOOK_ROLE_ADDED_AFTER_MODEL
+    e.cipher.dtype         = 1;   // CodebookDtypes::CODEBOOK_INT8
+    e.cipher.multiplier    = 1.0f / 32.0f;
+    e.cipher.precision     = 16;
+    e.cipher.rows          = {{32768, 16384, 8192, 8192}, {16384, 16384, 16384, 8192, 8192}};
+    e.cipher.stream_format = 1;   // CipherStreams::CIPHER_STREAM_VQ_INDICES
+    // Real rANS lanes over row 0 under the specification's cipher_rans
+    // parameters, each its final encoder state then its words: encoded by a
+    // coder written from the specification, decoded
+    // back by Iris-Slide's coder and by a decoder written from the same text,
+    // all three agreeing. Tile 0 holds cell i = i mod 4 in two lanes, tile 1
+    // cell i = 3 where i mod 16 is 15 and 0 elsewhere in one; tiles 2 and 3
+    // carry none. IFE checks only the lanes' framing.
+    e.cipher.lanes = {
+        {lane_from_hex(
+            "aa0a0100aacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaaca"
+            "aacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaaca"
+            "aacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaacaaaca00c0"),
+         lane_from_hex(
+            "bdb70100bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fe"
+            "f7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7"
+            "f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7bdf7f7fef7aef7bebdb7"
+            "bdf7f7fef7aef7bebdb7bdf7f7eef7aef7ae00a0")},
+        {lane_from_hex(
+            "002001000060000002e00860206080600062007800600060000002e00860206080600062007800600060000002e00860"
+            "206080600062007800600060000002e00860206080600062007800600060000002e00860206080600062007800600060"
+            "000002e00860206080600062007800600060000002e00860206080600062007800600060000002e00860206080600062"
+            "00680060")},
+        {},
+        {}};
     return e;
 }
 
