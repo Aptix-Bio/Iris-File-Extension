@@ -94,7 +94,6 @@ const char* manifest_name(MapEntryType type) {
         case ::Iris::File::Abstraction::MAP_ENTRY_CLINICAL_METADATA:      return "CLINICAL_METADATA";
         case ::Iris::File::Abstraction::MAP_ENTRY_TILE_FRAME:             return "TILE_FRAME";
         case ::Iris::File::Abstraction::MAP_ENTRY_FILE_SUMMARY:           return "FILE_SUMMARY";
-        case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ENTRIES:         return "CIPHER_ENTRIES";
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ONNX_MODEL:         return "CIPHER_ONNX_MODEL";
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_CODEBOOK:        return "CIPHER_CODEBOOK";
         case ::Iris::File::Abstraction::MAP_ENTRY_CIPHER_ENTROPY_TABLES:  return "CIPHER_ENTROPY_TABLES";
@@ -253,13 +252,13 @@ int main(int argc, char** argv) {
     //
     // TILE_FRAME and CIPHER_STREAM are excluded from the count on purpose.
     // One is the optional 11-byte prefix on a tile stream, the other a tile's
-    // headerless cipher stream; neither is one of the 24 blocks the
-    // specification defines, so counting them would report 24/24 while a real
+    // headerless cipher stream; neither is one of the 23 blocks the
+    // specification defines, so counting them would report 23/23 while a real
     // block was still unreached -- which is the false green this whole test
     // exists to prevent. Each is reported on its own line instead.
     const bool frame  = reached.erase("TILE_FRAME") > 0;
     const bool cipher = reached.erase("CIPHER_STREAM") > 0;
-    std::printf("ife_corpus_tests: corpus reaches %zu of 24 block types\n",
+    std::printf("ife_corpus_tests: corpus reaches %zu of 23 block types\n",
                 reached.size());
     std::printf("ife_corpus_tests: tile frame (TILE_FRAME) %s\n",
                 frame ? "covered" : "NOT covered");

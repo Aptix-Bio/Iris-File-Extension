@@ -92,7 +92,7 @@
         },
         "RECOVER_CIPHER": {
           "value": 3,
-          "description": "Tags the CIPHER block, the codec cipher directory (reserved in 1.0)."
+          "description": "Tags the CIPHER array, the codec cipher's entries (reserved in 1.0)."
         },
         "RECOVER_METADATA": {
           "value": 4,
@@ -156,24 +156,20 @@
           "value": 18,
           "description": "Tags the FILE_SUMMARY block of byte ranges a reader needs before its first tile."
         },
-        "RECOVER_CIPHER_ENTRIES": {
-          "value": 19,
-          "description": "Tags the CIPHER_ENTRIES array, the cipher directory."
-        },
         "RECOVER_CIPHER_ONNX_MODEL": {
-          "value": 20,
+          "value": 19,
           "description": "Tags a CIPHER_ONNX_MODEL byte array holding a neural network as ONNX model bytes."
         },
         "RECOVER_CIPHER_CODEBOOK": {
-          "value": 21,
+          "value": 20,
           "description": "Tags a CIPHER_CODEBOOK byte array holding a vector-quantisation codebook."
         },
         "RECOVER_CIPHER_ENTROPY_TABLES": {
-          "value": 22,
+          "value": 21,
           "description": "Tags a CIPHER_ENTROPY_TABLES byte array of static symbol frequencies."
         },
         "RECOVER_CIPHER_STREAM_OFFSETS": {
-          "value": 23,
+          "value": 22,
           "description": "Tags a CIPHER_STREAM_OFFSETS array locating each tile's cipher stream."
         }
       }

@@ -184,13 +184,13 @@ void test_a_block_without_clauses_is_untouched() {
     auto f = buffer();
     auto hooks = attached();
 
-    // CIPHER_ENTRIES carries no clause of its own: its rules span its entries
-    // and the blocks their slots name, which the runtime checks. So the layer
-    // has no hook for it: an unclaimed slot must stay null rather than
-    // becoming a no-op function nobody notices.
-    IFE_CHECK(b::conformance_layer().CIPHER_ENTRIES == nullptr);
+    // CIPHER, the codec cipher's entries array, carries no clause of its own:
+    // its rules span its entries and the blocks their slots name, which the
+    // runtime checks. So the layer has no hook for it: an unclaimed slot must
+    // stay null rather than becoming a no-op function nobody notices.
+    IFE_CHECK(b::conformance_layer().CIPHER == nullptr);
     const std::vector<b::CipherEntry> no_entries;
-    IFE_CHECK(static_cast<bool>(b::store(f.data(), 0, b::CipherEntriesCreateInfo{.entries = no_entries}, &hooks)));
+    IFE_CHECK(static_cast<bool>(b::store(f.data(), 0, b::CipherCreateInfo{.entries = no_entries}, &hooks)));
 }
 
 void test_layers_chain() {

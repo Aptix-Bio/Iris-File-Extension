@@ -74,6 +74,20 @@ those are regenerated. `--validate` refuses the removal against the earlier
 witness, so its witness entry was deleted by hand in the same change, and the
 1.1 TILE_TABLE shrinks from 48 to 46 bytes.
 
+A fourth deliberate break, decided 2026-12-03 (R-10.20.28, D36 amended): the
+codec cipher is the entries array itself. `CIPHER`'s primitive changes from the
+`BLOCK` 1.0 reserved to an `ARRAY`, its 1.1 `ENTRIES_OFFSET` and the 1.1
+`CIPHER_ENTRIES` array are removed, and the four cipher payload tags after it
+take positions 19 to 22, since tag values are positions. The code owner
+sanctioned it as an exception to append-only (D2): 1.0 reserved the block and
+allowed it only under the reserved `TILE_ENCODING_IRIS`, the frozen 1.0 corpus
+witness carries none, the rest is the unratified 1.1 draft, and an array begins
+with the universal header a 1.0 reader checks. A 1.0 file that carries the
+reserved header alone now fails validation, since the array header is not
+there; `ife_cipher_tests` pins that refusal. `--validate` names the 13 facts against the earlier witness and
+the refresh tool records no break, so those witness keys were edited by hand in
+the same change; the refresh tool then finds nothing further to record.
+
 A fixed-location block's size grows by an appended version group and is not a
 break, decided 2026-11-28 (D33). `FILE_HEADER.from_sof` went from 38 to 46
 when the 1.1 group gained `SUMMARY_OFFSET` (D32): every field 1.0 defines

@@ -98,9 +98,8 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
     // One cipher_entry over the one layer with every slot filled, read back against
     // the values the writer was given.
     const auto& c = e.cipher;
-    const auto ci = tt.cipher_offset();
-    IFE_CHECK(static_cast<bool>(ci));
-    const auto cipher_entries = ci.entries_offset();
+    const auto cipher_entries = tt.cipher_offset();   // CIPHER is the entries array (R-10.20.28)
+    IFE_CHECK(static_cast<bool>(cipher_entries));
     IFE_CHECK(cipher_entries.count() == 1);
     const auto cipher_entry = cipher_entries.entry(0);
     IFE_CHECK(cipher_entry.first_layer() == 0 && cipher_entry.last_layer() == 0);
@@ -187,8 +186,8 @@ void test_11_fields_present(const std::vector<BYTE>& f, const v11_fixture::Expec
     }
 
     // The summary's pair spans the run, CIPHER through the stream offsets.
-    IFE_CHECK(summary.cipher_run_offset().__offset == ci.__offset);
-    IFE_CHECK(summary.cipher_run_size() == streams.__offset + streams.extent() - ci.__offset);
+    IFE_CHECK(summary.cipher_run_offset().__offset == cipher_entries.__offset);
+    IFE_CHECK(summary.cipher_run_size() == streams.__offset + streams.extent() - cipher_entries.__offset);
 
     // ---- layer extents ---------------------------------------------------- //
     const auto le = tt.layer_extents_offset();

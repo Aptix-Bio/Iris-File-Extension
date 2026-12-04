@@ -135,8 +135,8 @@ version.
 
 ## Coverage
 
-The corpus reaches **24 of the 24 block types**, plus the optional tile frame
-(`TILE_FRAME`, a prefix rather than one of the 24) and the cipher stream
+The corpus reaches **23 of the 23 block types**, plus the optional tile frame
+(`TILE_FRAME`, a prefix rather than one of the 23) and the cipher stream
 (`CIPHER_STREAM`, a tile's headerless run that a `CIPHER_STREAM_OFFSETS` entry
 names), each counted on its own line. That number is produced by
 `ife_corpus_tests` from what it actually walked — never from what the manifest
@@ -172,7 +172,9 @@ synthetic 200.0 fixture.
 Still uncovered: tile encodings other than JPEG, and `clinical_encodings`
 values beyond `CLINICAL_HL7_V2`.
 
-The 1.1 witness is 1846 bytes, hosted under `spec-validation/v4/` since
+The 1.1 witness is 1828 bytes, hosted under `spec-validation/v5/` since
+2026-12-03, when the codec cipher became its entries array (R-10.20.28), 18
+bytes fewer than the 1846 it was under `spec-validation/v4/` from
 2026-12-02, when it took in the codec cipher and `cipher_iris` was retired.
 Before that the two 1.1 fixtures were 930 and 940 bytes under
 `spec-validation/v3/` (2026-11-29). Their history, superseded at each step: appending `TILE_TABLE.MIP_LEVELS` to the draft 1.1 group lengthened

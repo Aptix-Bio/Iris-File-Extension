@@ -560,7 +560,7 @@ std::string stream_offsets_error_once(const b::CIPHER_STREAM_OFFSETS& streams, s
 }
 
 // RTM Cipher_01
-/// Why the codec cipher's directory cannot be read, or an empty string (spec,
+/// Why the codec cipher's entries cannot be read, or an empty string (spec,
 /// Codec Cipher and the sections after it). Each entry serves a range of
 /// layers no other entry serves. A codebook needs the entry's model, whose
 /// output it corrects; stream offsets need its tables, which their streams are
@@ -568,14 +568,12 @@ std::string stream_offsets_error_once(const b::CIPHER_STREAM_OFFSETS& streams, s
 /// they name with row 0 of the tables. Tables stand alone, as a layer whose
 /// tile streams are coded against them.
 ///
-/// Preconditions: validate_deep passed, so CIPHER, its entries array and every
-/// block a slot names validated as the slot's type; walk_tile_entries passed,
-/// so the layer extents sum to the tile offsets array's COUNT.
+/// Preconditions: validate_deep passed, so CIPHER and every block a slot names
+/// validated as the slot's type; walk_tile_entries passed, so the layer extents
+/// sum to the tile offsets array's COUNT.
 std::string cipher_error(const b::TILE_TABLE& table, Size file_size, Size header_end, std::uint32_t version) {
     const b::CIPHER cipher = table.cipher_offset();
     if (cipher.__offset == k::NULL_OFFSET) return {};
-    const b::CIPHER_ENTRIES entries = cipher.entries_offset();
-    if (entries.__offset == k::NULL_OFFSET) return {};   // a 1.0 cipher: reserved, no entries
 
     // base[l] is the global index of layer l's first tile (spec, Global Tile
     // Indexing), so layers first to last hold base[last + 1] - base[first].
@@ -594,11 +592,14 @@ std::string cipher_error(const b::TILE_TABLE& table, Size file_size, Size header
     std::unordered_map<Offset, std::uint64_t>      sound_tables;    // -> row 0's symbols
     std::unordered_map<Offset, std::uint64_t>      sound_streams;   // -> the tile count checked
 
-    for (std::uint32_t i = 0; i < entries.count(); ++i) {
-        const auto e = entries.entry(i);
-        const std::string name = "CIPHER_ENTRIES entry " + std::to_string(i);
-        const std::uint16_t first = e.first_layer().value_or(0);
-        const std::uint16_t last  = e.last_layer().value_or(0);
+    for (std::uint32_t i = 0; i < cipher.count(); ++i) {
+        const auto e = cipher.entry(i);
+        const std::string name = "CIPHER entry " + std::to_string(i);
+        const std::optional<std::uint16_t> first_held = e.first_layer();
+        const std::optional<std::uint16_t> last_held  = e.last_layer();
+        if (!first_held || !last_held) return {};   // a 1.0 cipher: reserved, its entries hold no field
+        const std::uint16_t first = *first_held;
+        const std::uint16_t last  = *last_held;
         if (first > last || last >= layers)
             return name + " serves layers " + std::to_string(first) + " to " + std::to_string(last) +
                    " of a pyramid of " + std::to_string(layers);
