@@ -626,9 +626,10 @@ void test_reference_fields_name_every_edge() {
     if (used.size() != fields)
         std::fprintf(stderr, "  the corpus exercises %zu of the table's %zu fields\n", used.size(), fields);
     // The spec's points_to edges: RB-2's sixteen, FILE_HEADER.SUMMARY_OFFSET and
-    // FILE_SUMMARY's five (SB-1.1), then the cipher's six (R-10.20):
-    // CIPHER.ENTRIES_OFFSET, FILE_SUMMARY.CIPHER_RUN_OFFSET and an entry's four slots.
-    IFE_CHECK(fields == 28);
+    // FILE_SUMMARY's five (SB-1.1), then the cipher's five (R-10.20):
+    // FILE_SUMMARY.CIPHER_RUN_OFFSET and an entry's four slots. TILE_TABLE's
+    // CIPHER_OFFSET, among RB-2's, reaches the entries array directly (R-10.20.28).
+    IFE_CHECK(fields == 27);
     IFE_CHECK(used.size() == fields);
 }
 

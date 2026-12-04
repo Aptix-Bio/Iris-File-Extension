@@ -559,7 +559,6 @@ void test_generated_writers_round_trip() {
     // ---- CreateInfos, with offsets filled in once the layout is known ---- //
     b::FileHeaderCreateInfo           header{};
     b::TileTableCreateInfo            table{};
-    b::CipherCreateInfo               cipher{};
     b::CipherOnnxModelCreateInfo      model{.CONTRACT = k::ModelContracts::MODEL_CONTRACT_RGB_CORRECTIONS,
                                             .bytes = onnx, .count = ONNX_LEN};
     b::LayerExtentsCreateInfo         layers{.entries = extents};
@@ -580,10 +579,9 @@ void test_generated_writers_round_trip() {
 
     const Offset header_at      = place(b::size_of(header));
     const Offset table_at       = place(b::size_of(table));
-    const Offset cipher_at      = place(b::size_of(cipher));
-    // The cipher's directory: one entry, every layer, a model alone. Sized
-    // here from a placeholder of one entry, since the entry names model_at.
-    const Offset entries_at     = place(b::size_of(b::CipherEntriesCreateInfo{
+    // The codec cipher, an array of one entry: every layer, a model alone.
+    // Sized here from a placeholder of one entry, since the entry names model_at.
+    const Offset cipher_at      = place(b::size_of(b::CipherCreateInfo{
                                       .entries = std::vector<b::CipherEntry>(1)}));
     const Offset model_at       = place(b::size_of(model));
     const Offset layers_at      = place(b::size_of(layers));
@@ -619,7 +617,7 @@ void test_generated_writers_round_trip() {
         .CODEBOOK_OFFSET = k::NULL_OFFSET, .ENTROPY_TABLES_OFFSET = k::NULL_OFFSET,
         .STREAM_OFFSETS_OFFSET = k::NULL_OFFSET,
     }};
-    b::CipherEntriesCreateInfo entries{.entries = cipher_entries};
+    b::CipherCreateInfo cipher{.entries = cipher_entries};
     b::ImagesCreateInfo images{image_entries};
     b::AnnotationsCreateInfo annotations{.entries = anno_entries};
     const Offset images_at      = place(b::size_of(images) + b::IMAGES::IMAGE_ENTRY::entry_size);
@@ -629,7 +627,6 @@ entry_size);
 
     header = {.FILE_SIZE = file_size, .EXTENSION_MAJOR = 1, .EXTENSION_MINOR = 0,
               .FILE_REVISION = 7, .TILE_TABLE_OFFSET = table_at, .METADATA_OFFSET = meta_at};
-    cipher = {.ENTRIES_OFFSET = entries_at};
     table  = {.ENCODING = k::TileEncodings::TILE_ENCODING_JPEG,
               .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
               .CIPHER_OFFSET = cipher_at, .TILE_OFFSETS_OFFSET = offsets_at,
@@ -649,7 +646,6 @@ entry_size);
     IFE_CHECK(static_cast<bool>(b::store(p, header_at,      header)));
     IFE_CHECK(static_cast<bool>(b::store(p, table_at,       table)));
     IFE_CHECK(static_cast<bool>(b::store(p, cipher_at,      cipher)));
-    IFE_CHECK(static_cast<bool>(b::store(p, entries_at,     entries)));
     IFE_CHECK(static_cast<bool>(b::store(p, model_at,       model)));
     IFE_CHECK(static_cast<bool>(b::store(p, layers_at,      layers)));
     IFE_CHECK(static_cast<bool>(b::store(p, offsets_at,     offsets)));
@@ -684,7 +680,7 @@ entry_size);
     IFE_CHECK(tt.format() == k::PixelFormats::FORMAT_R8G8B8A8);
     IFE_CHECK(tt.x_extent() == 2048 && tt.y_extent() == 1536);
 
-    const auto ce = tt.cipher_offset().entries_offset();
+    const auto ce = tt.cipher_offset();   // the codec cipher is the entries array
     IFE_CHECK(ce.count() == 1);
     IFE_CHECK(ce.entry(0).first_layer() == 0 && ce.entry(0).last_layer() == 1);
     IFE_CHECK(ce.entry(0).codebook_offset().__offset == k::NULL_OFFSET);
@@ -799,12 +795,13 @@ void test_writers_stay_within_size_of() {
     const std::vector<b::AnnotationGroupSizeEntry> groups = {{.TITLE_SIZE = 3, .MEMBER_COUNT = 1},
                                                    {.TITLE_SIZE = 4, .MEMBER_COUNT = 2}};
     const std::vector<b::ImageEntry> image_entries = {{.WIDTH = 256, .HEIGHT = 512, .ORIENTATION = 90.0f}};
+    const std::vector<b::CipherEntry> cipher_entries = {{.FIRST_LAYER = 0, .LAST_LAYER = 0}};
     BYTE payload[13];
     std::memset(payload, 0x3C, sizeof(payload));
 
     check_writes_exactly("FILE_HEADER",            b::FileHeaderCreateInfo{.FILE_SIZE = 4096});
     check_writes_exactly("TILE_TABLE",             b::TileTableCreateInfo{.X_EXTENT = 1, .Y_EXTENT = 1});
-    check_writes_exactly("CIPHER",                 b::CipherCreateInfo{});
+    check_writes_exactly("CIPHER",                 b::CipherCreateInfo{.entries = cipher_entries});
     check_writes_exactly("METADATA",               b::MetadataCreateInfo{});
     check_writes_exactly("ATTRIBUTES",             b::AttributesCreateInfo{});
     check_writes_exactly("LAYER_EXTENTS",          b::LayerExtentsCreateInfo{.entries = extents});
@@ -1144,13 +1141,13 @@ void test_appended_offset_field_is_version_gated() {
 
 // The no-arg validate_deep() entry point, called on every block type.
 //
-// Traversal calls the VisitPath form, so the 23 non-root no-arg overloads
+// Traversal calls the VisitPath form, so the 22 non-root no-arg overloads
 // never execute anywhere else; they are public API -- do not delete them as
 // dead code -- and must all succeed on a valid file. make_extended_file()
-// supplies twelve of the twenty-four blocks; six of the twelve it lacks --
+// supplies twelve of the twenty-three blocks; six of the eleven it lacks --
 // CIPHER, ATTRIBUTES and its two arrays, TILE_PIXEL_DATA, CLINICAL_METADATA --
 // are appended below with the generated writers, and ife_v11_witness_tests
-// calls the other six, FILE_SUMMARY's and the five cipher blocks', over the
+// calls the other five, FILE_SUMMARY's and the four cipher blocks', over the
 // 1.1 witness. That is also the first
 // execution of store()/size_of() for TILE_PIXEL_DATA and CLINICAL_METADATA,
 // and of the 1.1 accessors CLINICAL_METADATA carries.
@@ -1165,7 +1162,8 @@ void test_no_arg_validate_deep_on_every_block() {
     std::memcpy(attr_bytes + KEY_LEN, "TestCo", VALUE_LEN);
     const std::vector<b::AttributeSizeEntry> attr_pairs = {{"SCANNER", "TestCo"}};
 
-    b::CipherCreateInfo cipher{};
+    const std::vector<b::CipherEntry> no_cipher_entries;
+    b::CipherCreateInfo cipher{.entries = no_cipher_entries};
     b::AttributeSizesCreateInfo attr_sizes{.entries = attr_pairs};
     b::AttributeBytesCreateInfo attr_blob{.entries = attr_pairs};
     b::AttributesCreateInfo attrs{};

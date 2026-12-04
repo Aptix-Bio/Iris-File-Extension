@@ -211,7 +211,7 @@ struct IFE_EXPORT CipherCodebookInfo {
 };
 
 /// One entry of the codec cipher `Builder::append_cipher` lays out: the layers
-/// it serves and the blocks they use (spec, Cipher Entries Array). Entries
+/// it serves and the blocks they use (spec, Codec Cipher). Entries
 /// passing the same model bytes, by address and length, with one contract,
 /// share one model block.
 struct IFE_EXPORT CipherEntryInfo {
@@ -223,7 +223,7 @@ struct IFE_EXPORT CipherEntryInfo {
 };
 
 /// One cipher entry and the blocks it names, zero-copy, from
-/// `Parser::cipher_entry` (spec, Cipher Entries Array). Every span points into
+/// `Parser::cipher_entry` (spec, Codec Cipher). Every span points into
 /// the parser's mapping and is valid while the mapping is; a multi-byte value
 /// in one is little-endian, read with `Iris::File::load` ("IFE_Bytes.hpp"). A
 /// slot the entry leaves empty is std::nullopt.
@@ -389,7 +389,7 @@ public:
                                       uint8_t& count) const noexcept;
 
     /// The cipher entry serving @p layer and the blocks it names, zero-copy,
-    /// into @p entry (spec, Cipher Entries Array). std::nullopt when the slide
+    /// into @p entry (spec, Codec Cipher). std::nullopt when the slide
     /// has no cipher or no entry serves the layer, an expected outcome. A block
     /// the entry names that does not validate, a codebook that is not K x D
     /// values, or entropy tables that are not ROWS distributions is
@@ -612,8 +612,8 @@ public:
      *         never appended. Call once every append has joined. */
     std::vector<blocks::TileOffsetEntry> tile_offsets() const;
     /**
-     * @brief Lay a slide's codec cipher down at the head, in one claim: CIPHER,
-     *        CIPHER_ENTRIES, then for each entry its ONNX model and, with a
+     * @brief Lay a slide's codec cipher down at the head, in one claim: CIPHER
+     *        with its entries, then for each entry its ONNX model and, with a
      *        codebook, its block, its entropy table and its cipher stream
      *        offsets, then each tile's stream framed from its lane runs (spec,
      *        Codec Cipher).

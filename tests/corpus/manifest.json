@@ -28,9 +28,9 @@
     ]
   },
   "v1_1_witness.test_slide": {
-    "url": "https://examples.iris.aptix.bio/spec-validation/v4/v1_1_witness.test_slide",
-    "size": 1846,
-    "sha256": "50f69dd4cec91de8d25a0066fef19c4bdc409b9976d7bd0fb846f1a0480969e6",
+    "url": "https://examples.iris.aptix.bio/spec-validation/v5/v1_1_witness.test_slide",
+    "size": 1828,
+    "sha256": "f1512aeaf71916a12729192a4b3c3db521e9da0c1e2ba9155ee6b96f1f207e73",
     "version": "1.1",
     "kind": "slide",
     "role": "witness",
@@ -41,7 +41,6 @@
       "FILE_SUMMARY",
       "TILE_TABLE",
       "CIPHER",
-      "CIPHER_ENTRIES",
       "CIPHER_ONNX_MODEL",
       "CIPHER_CODEBOOK",
       "CIPHER_ENTROPY_TABLES",

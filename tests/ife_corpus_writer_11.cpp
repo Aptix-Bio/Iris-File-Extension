@@ -226,13 +226,12 @@ int main(int argc, char** argv) {
         .PRECISION = cs.precision, .ROWS = static_cast<std::uint16_t>(cs.rows.size()),
         .bytes = table_bytes.data(), .count = table_bytes.size()};
     std::vector<b::CipherEntry> cipher_entries(1);
-    const b::CipherEntriesCreateInfo entries_info{.entries = cipher_entries};
+    const b::CipherCreateInfo cipher_info{.entries = cipher_entries};
     std::vector<b::CipherStreamOffsetEntry> stream_entries(tile_count, {.OFFSET = k::NULL_TILE, .SIZE = 0});
     const b::CipherStreamOffsetsCreateInfo streams_info{
         .STREAM = static_cast<k::CipherStreams>(cs.stream_format), .entries = stream_entries};
 
-    const Offset cipher_at  = place(b::CIPHER::header_size);
-    const Offset entries_at = place(b::size_of(entries_info));
+    const Offset cipher_at  = place(b::size_of(cipher_info));
     const Offset model_at   = place(b::size_of(model_info));
     const Offset book_at    = place(b::size_of(book_info));
     const Offset tables_at  = place(b::size_of(tables_info));
@@ -323,8 +322,7 @@ int main(int argc, char** argv) {
     std::memcpy(payload + image_label.size(), image_stream.data(), image_stream.size());
     wrote("IMAGES", b::store(p, images_at, images_info));
 
-    wrote("CIPHER", b::store(p, cipher_at, b::CipherCreateInfo{.ENTRIES_OFFSET = entries_at}));
-    wrote("CIPHER_ENTRIES", b::store(p, entries_at, entries_info));
+    wrote("CIPHER", b::store(p, cipher_at, cipher_info));   // the entries filled above, through the span
     wrote("CIPHER_ONNX_MODEL", b::store(p, model_at, model_info));
     wrote("CIPHER_CODEBOOK", b::store(p, book_at, book_info));
     wrote("CIPHER_ENTROPY_TABLES", b::store(p, tables_at, tables_info));

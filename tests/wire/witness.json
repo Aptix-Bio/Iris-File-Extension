@@ -251,19 +251,23 @@
             "recovery_codes",
             2,
             8
-          ]
-        ],
-        "1.1": [
+          ],
           [
-            "ENTRIES_OFFSET",
-            "offset",
-            8,
+            "STRIDE",
+            "u16",
+            2,
             10
+          ],
+          [
+            "COUNT",
+            "u32",
+            4,
+            12
           ]
         ]
       },
       "from_sof": null,
-      "primitive": "BLOCK",
+      "primitive": "ARRAY",
       "recovery_tag": 21763
     },
     "CIPHER_CODEBOOK": {
@@ -323,40 +327,7 @@
       },
       "from_sof": null,
       "primitive": "BYTE_ARRAY",
-      "recovery_tag": 21781
-    },
-    "CIPHER_ENTRIES": {
-      "fields": {
-        "1.0": [
-          [
-            "VALIDATION",
-            "offset",
-            8,
-            0
-          ],
-          [
-            "RECOVERY",
-            "recovery_codes",
-            2,
-            8
-          ],
-          [
-            "STRIDE",
-            "u16",
-            2,
-            10
-          ],
-          [
-            "COUNT",
-            "u32",
-            4,
-            12
-          ]
-        ]
-      },
-      "from_sof": null,
-      "primitive": "ARRAY",
-      "recovery_tag": 21779
+      "recovery_tag": 21780
     },
     "CIPHER_ENTROPY_TABLES": {
       "fields": {
@@ -397,7 +368,7 @@
       },
       "from_sof": null,
       "primitive": "BYTE_ARRAY",
-      "recovery_tag": 21782
+      "recovery_tag": 21781
     },
     "CIPHER_ONNX_MODEL": {
       "fields": {
@@ -432,7 +403,7 @@
       },
       "from_sof": null,
       "primitive": "BYTE_ARRAY",
-      "recovery_tag": 21780
+      "recovery_tag": 21779
     },
     "CIPHER_STREAM_OFFSETS": {
       "fields": {
@@ -473,7 +444,7 @@
       },
       "from_sof": null,
       "primitive": "ARRAY",
-      "recovery_tag": 21783
+      "recovery_tag": 21782
     },
     "CLINICAL_METADATA": {
       "fields": {
@@ -1151,7 +1122,7 @@
         ]
       }
     },
-    "CIPHER_ENTRIES": {
+    "CIPHER": {
       "entry_size": {
         "1.1": 36
       },
@@ -1414,11 +1385,10 @@
         "RECOVER_ATTRIBUTE_BYTES": 21769,
         "RECOVER_ATTRIBUTE_SIZES": 21768,
         "RECOVER_CIPHER": 21763,
-        "RECOVER_CIPHER_CODEBOOK": 21781,
-        "RECOVER_CIPHER_ENTRIES": 21779,
-        "RECOVER_CIPHER_ENTROPY_TABLES": 21782,
-        "RECOVER_CIPHER_ONNX_MODEL": 21780,
-        "RECOVER_CIPHER_STREAM_OFFSETS": 21783,
+        "RECOVER_CIPHER_CODEBOOK": 21780,
+        "RECOVER_CIPHER_ENTROPY_TABLES": 21781,
+        "RECOVER_CIPHER_ONNX_MODEL": 21779,
+        "RECOVER_CIPHER_STREAM_OFFSETS": 21782,
         "RECOVER_CLINICAL_METADATA": 21777,
         "RECOVER_FILE_HEADER": 21761,
         "RECOVER_FILE_SUMMARY": 21778,

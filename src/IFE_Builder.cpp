@@ -491,8 +491,8 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
 
     // The blocks, after CIPHER and its entries, entry by entry; their sizes do
     // not depend on where they land, so the whole claim is sized first. Entries
-    // passing the same model bytes share one model block (spec, Cipher Entries
-    // Array): the first lays it down, and the rest name it.
+    // passing the same model bytes share one model block (spec, Codec
+    // Cipher): the first lays it down, and the rest name it.
     struct Placed {
         Size model = 0, codebook = 0, tables = 0, streams = 0;
         bool owns_model = false;
@@ -517,8 +517,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
                                                 .entries = p.offsets};
     };
     std::vector<b::CipherEntry> entries(infos.size());
-    const Size entries_at = b::size_of(b::CipherCreateInfo{});
-    Size head = entries_at + b::size_of(b::CipherEntriesCreateInfo{.entries = entries});
+    Size head = b::size_of(b::CipherCreateInfo{.entries = entries});   // the codec cipher, its entries in it
     std::vector<Placed> placed(infos.size());
     std::map<std::tuple<const BYTE*, Size, k::ModelContracts>, Size> models;
     for (Size i = 0; i < infos.size(); ++i) {
@@ -588,8 +587,7 @@ CipherRunPlacement Builder_t::append_cipher(std::span<const CipherEntryInfo> inf
         fill(at + p.tables, tables_of(*e.codebook, p));
         fill(at + p.streams, offsets_of(p));
     }
-    fill(at + entries_at, b::CipherEntriesCreateInfo{.entries = entries});
-    fill(at, b::CipherCreateInfo{.ENTRIES_OFFSET = at + entries_at});
+    fill(at, b::CipherCreateInfo{.entries = entries});
     return {.at = at, .runSize = run_size, .total = total};
 }
 
