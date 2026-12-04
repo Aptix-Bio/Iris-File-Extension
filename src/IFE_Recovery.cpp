@@ -578,7 +578,7 @@ bool meets_both(const Board& B, uint64_t at, uint64_t length) {
 // A tile entry and a cipher stream entry each name a stream, which carries no
 // header. Its witnesses are its place in the file -- it starts inside nothing,
 // runs across nothing, and never where a block vouches for itself -- and, for a
-// tile, its frame where it has one (CLAUDE.md, "TILE_PIXEL_DATA grows
+// tile, its frame where it has one (DESIGN_NOTES.md, "TILE_PIXEL_DATA grows
 // backwards"): a frame that holds must name this entry's tile, and one that
 // took a flip leaves a hole where it stood. A cipher stream has no frame. A
 // stream that meets neither neighbour is not where its writer put it. With no

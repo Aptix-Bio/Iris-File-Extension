@@ -9,7 +9,7 @@
  * codebook, its entropy tables and its cipher stream offsets. The rule tests
  * build the smallest slide that exercises one rule through the Builder's block
  * tier and read it back through the public read path. Payload bytes are stubs:
- * what a model or a codebook means is the codec's business (CLAUDE.md), and
+ * what a model or a codebook means is the codec's business (DESIGN_NOTES.md), and
  * these tests pin where each block lies, how long it is and how its structural
  * fields agree.
  *

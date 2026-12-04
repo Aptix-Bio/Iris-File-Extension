@@ -67,7 +67,7 @@ using namespace Iris::File;
 namespace k = ::Iris::File::constants;
 
 /// [offset, offset + size) inside a file of `file_size` bytes, without the
-/// sum that wraps (CLAUDE.md, "Never add to an offset to bound-check it").
+/// sum that wraps (DESIGN_NOTES.md, "Never add to an offset to bound-check it").
 bool inside(Offset offset, Size size, Size file_size) {
     return offset <= file_size && file_size - offset >= size;
 }

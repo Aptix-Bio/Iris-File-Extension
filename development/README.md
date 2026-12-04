@@ -4,11 +4,12 @@ How Iris-File-Extension's design is recorded and how a change moves through
 review. The design contract is [ARCHITECTURE.md](ARCHITECTURE.md): the
 layering, who governs each block of the format, and the decisions the code
 follows. The format itself is `spec/`; product documentation lives next to the
-code (README.md, CONTRIBUTING.md, CLAUDE.md).
+code (README.md, CONTRIBUTING.md).
 
 | File | Use it to… |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | know which layer owns which fact, who governs each block and which code writes and reads it, and the dated decisions and the decisions owed |
+| [DESIGN_NOTES.md](DESIGN_NOTES.md) | the parts of the format that look like mistakes and are not, the recovery engine's two witnesses and limits, and the read path's rules |
 | [PIPELINE.md](PIPELINE.md) | the numbered rules a change follows from the specification to a reviewed commit, what each CI job checks, and the settings the workflows need |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | the rules a pull request is held to, as facts of this codebase: the wire contract, the code rules, picking work |
 

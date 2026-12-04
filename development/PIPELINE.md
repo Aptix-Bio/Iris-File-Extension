@@ -8,7 +8,7 @@ findings name the rule they apply. These are the rules specific to this
 repository, numbered so a commit or a comment can cite one ("PIPELINE.md,
 rule 3"). Collected on 2026-11-24 from the rules the retired root documents
 carried (the migration phases, the cross-pollination and release work orders,
-CONTRIBUTING.md and CLAUDE.md), restated for the current workflow.
+CONTRIBUTING.md and the design notes), restated for the current workflow.
 
 ```mermaid
 flowchart LR

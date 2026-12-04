@@ -204,7 +204,7 @@ Offset Builder_t::append_tile(std::uint32_t layer, std::uint32_t tile, const BYT
     if (framed) {
         // store() takes the ANCHOR — the stream's first byte, the one the tile
         // offsets entry names — and lays the frame out backward from it
-        // (CLAUDE.md, "TILE_PIXEL_DATA grows backwards"). Passing the frame's
+        // (DESIGN_NOTES.md, "TILE_PIXEL_DATA grows backwards"). Passing the frame's
         // start would write a self-consistent frame five bytes early, attached
         // to nothing.
         const b::Status status = b::store(m_base, anchor, b::TilePixelDataCreateInfo{

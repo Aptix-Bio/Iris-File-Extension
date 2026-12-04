@@ -312,7 +312,7 @@ classDiagram
 * a **BYTE ARRAY** is an extent with no children: a leaf;
 * the **FRAME** is the only structure laid out backward, and it is optional,
   so the offset that names a stream is the same with or without one
-  ([CLAUDE.md](../CLAUDE.md), "TILE_PIXEL_DATA grows backwards").
+  ([DESIGN_NOTES.md](DESIGN_NOTES.md), "TILE_PIXEL_DATA grows backwards").
 
 ---
 
@@ -355,7 +355,7 @@ flowchart TD
 ```
 
 The census, `scan()`, `slots_of()` and the damage sweep exist in the tree; the
-nodes marked RB-5 and RB-7 are the plan. CLAUDE.md, "Recovery", carries the
+nodes marked RB-5 and RB-7 are the plan. DESIGN_NOTES.md, "Recovery", carries the
 rules the flip sweep paid for.
 
 ---

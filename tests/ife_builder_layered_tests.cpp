@@ -12,7 +12,7 @@
  *     `major << 8 | minor` (0x0001, decided 2026-11-25), and read back as
  *     that major and minor.
  *   - Frames: every framed stream carries a frame at the offset its tile
- *     entry names (the ANCHOR — CLAUDE.md), naming the right global tile index;
+ *     entry names (the ANCHOR — DESIGN_NOTES.md), naming the right global tile index;
  *     recovery finds every reference intact.
  *   - NULL_TILE is a legitimate "no tile here"; an unaccounted tile is refused.
  *   - A Z-stacked layer frames every stream even with frames switched off.
