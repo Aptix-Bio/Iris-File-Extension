@@ -1308,7 +1308,7 @@ array (<<ife-tile-offsets>>).
 * A stream that is not omitted *shall* start after the file header
   (<<ife-file-header>>) and *shall* end inside the file: OFFSET at least the
   size of the file header of the file's version, and OFFSET plus SIZE at most
-  FILE_SIZE. A reader *shall* refuse a stream placed otherwise.
+  the file's size in bytes. A reader *shall* refuse a stream placed otherwise.
 * An encoder *may* write each cipher stream directly after its tile's bytes,
   so that one range request returns both, or after the cipher run, as an
   encoder that adds a codec cipher to a slide already written does.

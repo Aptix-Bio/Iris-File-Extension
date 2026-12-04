@@ -28,7 +28,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -204,10 +206,57 @@ void test_census_links_each_cipher_stream() {
         }
     }
     const auto laid = std::count_if(expected.begin(), expected.end(),
-                                    [](const auto& tile) { return !tile.empty(); });
+                                    [](const std::vector<std::vector<std::uint8_t>>& tile) { return !tile.empty(); });
     IFE_CHECK(laid > 0);
     IFE_CHECK(linked == static_cast<std::size_t>(laid));
     std::printf("    v1_1_witness.test_slide: %zu cipher streams linked\n", linked);
+}
+
+/// R-10.20.7 (RTM Recovery_01): a CIPHER_STREAM_OFFSETS whose COUNT damage
+/// inflated leaves the cipher streams it names in place. Every cipher stream
+/// the clean census links stays linked from the same entry, and the census
+/// links or opens no stream slot at an index past the array's entries, where
+/// the streams' own bytes would be taken for entries. COUNT one past the
+/// array, the file's size, and its type's maximum.
+void test_an_inflated_stream_offsets_count_leaves_its_streams_linked() {
+    const std::vector<BYTE> f = ife_load_fixture(g_corpus_dir, "v1_1_witness.test_slide");
+    IFE_CHECK(!f.empty());
+    if (f.empty()) return;
+    Abstraction::FileMap map;
+    IFE_CHECK(generate_file_map({f.data(), f.size()}, map).succeeded());
+    const auto array = std::find_if(map.begin(), map.end(), [](const Abstraction::FileMap::value_type& entry) {
+        return entry.second.type == Abstraction::MAP_ENTRY_CIPHER_STREAM_OFFSETS;
+    });
+    IFE_CHECK(array != map.end());
+    if (array == map.end()) return;
+    const Offset        count_at = array->first + p::ArrayHeader::COUNT;
+    const std::uint32_t entries  = load<std::uint32_t>(f.data() + count_at);
+    std::vector<Recovery::Edge> clean;
+    for (const Recovery::Edge& e : census_of(f).edges)
+        if (e.slot.repr == Recovery::SlotRepr::CipherStream) clean.push_back(e);
+    IFE_CHECK(!clean.empty());
+
+    const std::array<std::uint32_t, 3> inflated = {entries + 1, static_cast<std::uint32_t>(f.size()),
+                                                   std::numeric_limits<std::uint32_t>::max()};
+    for (const std::uint32_t count : inflated) {
+        std::vector<BYTE> damaged = f;
+        store<std::uint32_t>(damaged.data() + count_at, count);
+        const Recovery::Census c = census_of(damaged);
+        std::size_t linked = 0;
+        for (const Recovery::Edge& e : c.edges) {
+            if (e.slot.repr != Recovery::SlotRepr::CipherStream) continue;
+            ++linked;
+            IFE_CHECK(e.slot.index < entries);
+        }
+        for (const Recovery::Point& pt : c.points)
+            IFE_CHECK(pt.kind != Recovery::PointKind::Open || pt.slot.repr != Recovery::SlotRepr::CipherStream ||
+                      pt.slot.index < entries);
+        for (const Recovery::Edge& e : clean)
+            IFE_CHECK(edge_at(c, e.slot.seat) != nullptr && edge_at(c, e.slot.seat)->child == e.child);
+        IFE_CHECK(linked == clean.size());
+        std::printf("    COUNT %u over %u entries: %zu of %zu cipher streams linked\n", count, entries, linked,
+                    clean.size());
+    }
 }
 
 // ---- 2. a newer writer's skew is not a hole ------------------------------ //
@@ -505,6 +554,7 @@ int main(int argc, char** argv) {
 
     test_census_clean_file_is_one_attached_island();
     test_census_links_each_cipher_stream();
+    test_an_inflated_stream_offsets_count_leaves_its_streams_linked();
     test_newer_writer_skew_is_not_a_hole();
     test_newer_writer_frame_skew_is_not_a_hole();
     test_a_file_before_frames_loses_no_frame();

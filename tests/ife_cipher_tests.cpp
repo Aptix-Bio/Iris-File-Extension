@@ -28,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <optional>
@@ -42,6 +43,7 @@ using ::Iris::BYTE;
 using ::Iris::File::Builder;
 using ::Iris::File::Offset;
 using ::Iris::File::Size;
+using Entries = std::vector<b::CipherEntry>;   ///< a directory's entries, as the Builder takes them
 
 namespace {
 
@@ -55,6 +57,7 @@ int g_failures = 0;
 } while (0)
 
 template <class Error, class Call>
+    requires std::invocable<Call&>
 bool throws(Call&& call) {
     try { call(); } catch (const Error&) { return true; } catch (...) { return false; }
     return false;
@@ -106,7 +109,7 @@ struct Cipher {
     /// The stream offsets entry's OFFSET in place of where the stream was laid down.
     std::optional<Offset> stream_offset;
     /// The last word on the entries, after the first names compose()'s blocks.
-    std::function<void(std::vector<b::CipherEntry>&, const Blocks&)> edit;
+    std::function<void(Entries&, const Blocks&)> edit;
     std::uint16_t codebook_d  = 48;    ///< values an entry; MODEL_CONTRACT_RGB_CORRECTIONS has 48 a cell
     std::uint16_t tile_length = 256;   ///< TILE_TABLE.TILE_LENGTH
     /// Rows of the entropy tables after row 0, each its own length.
@@ -260,7 +263,7 @@ void test_codebook_with_a_tile_stream_validates() {
 
 void test_two_entries_on_their_own_layers_validate() {
     // Layer 0's entry as composed; a second entry serves layer 1 with the same model.
-    IFE_CHECK(validates(slide({.edit = [](auto& e, const Blocks& at) {
+    IFE_CHECK(validates(slide({.edit = [](Entries& e, const Blocks& at) {
         e.push_back({.FIRST_LAYER = 1, .LAST_LAYER = 1, .ONNX_MODEL_OFFSET = at.model,
                      .CODEBOOK_OFFSET = k::NULL_OFFSET, .ENTROPY_TABLES_OFFSET = k::NULL_OFFSET,
                      .STREAM_OFFSETS_OFFSET = k::NULL_OFFSET}); }}, {1, 1})));
@@ -269,47 +272,47 @@ void test_two_entries_on_their_own_layers_validate() {
 // ---- each entry's slots (spec: ife-cipher-entries) ------------------------ //
 
 void test_an_entry_naming_no_block_is_refused() {
-    IFE_CHECK(refused(slide({.edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(refused(slide({.edit = [](Entries& e, const Blocks&) {
         e[0].ONNX_MODEL_OFFSET = k::NULL_OFFSET; }}), "names no block"));
 }
 
 void test_a_codebook_without_a_model_is_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(refused(slide({.codebook = true, .edit = [](Entries& e, const Blocks&) {
         e[0].ONNX_MODEL_OFFSET = k::NULL_OFFSET; }}), "CODEBOOK_OFFSET without an ONNX_MODEL_OFFSET"));
 }
 
 void test_tables_without_a_codebook_validate() {
     // A model and tables alone, as a layer whose tile streams are coded against them.
-    IFE_CHECK(validates(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(validates(slide({.codebook = true, .edit = [](Entries& e, const Blocks&) {
         e[0].CODEBOOK_OFFSET = k::NULL_OFFSET; e[0].STREAM_OFFSETS_OFFSET = k::NULL_OFFSET; }})));
 }
 
 void test_a_vq_stream_without_a_codebook_is_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(refused(slide({.codebook = true, .edit = [](Entries& e, const Blocks&) {
         e[0].CODEBOOK_OFFSET = k::NULL_OFFSET; }}), "VQ index streams without a CODEBOOK_OFFSET"));
 }
 
 void test_stream_offsets_without_tables_are_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(refused(slide({.codebook = true, .edit = [](Entries& e, const Blocks&) {
         e[0].ENTROPY_TABLES_OFFSET = k::NULL_OFFSET; }}), "STREAM_OFFSETS_OFFSET without an ENTROPY_TABLES_OFFSET"));
 }
 
 void test_a_slot_naming_another_kind_of_block_is_refused() {
-    IFE_CHECK(refused(slide({.codebook = true, .edit = [](auto& e, const Blocks& at) {
+    IFE_CHECK(refused(slide({.codebook = true, .edit = [](Entries& e, const Blocks& at) {
         e[0].ONNX_MODEL_OFFSET = at.codebook; }}), "carries recovery tag"));
 }
 
 void test_last_layer_past_the_pyramid_is_refused() {
-    IFE_CHECK(refused(slide({.edit = [](auto& e, const Blocks&) { e[0].LAST_LAYER = 1; }}), "of a pyramid of 1"));
+    IFE_CHECK(refused(slide({.edit = [](Entries& e, const Blocks&) { e[0].LAST_LAYER = 1; }}), "of a pyramid of 1"));
 }
 
 void test_first_layer_after_the_last_is_refused() {
-    IFE_CHECK(refused(slide({.edit = [](auto& e, const Blocks&) {
+    IFE_CHECK(refused(slide({.edit = [](Entries& e, const Blocks&) {
         e[0].FIRST_LAYER = 1; e[0].LAST_LAYER = 0; }}, {1, 1}), "serves layers 1 to 0"));
 }
 
 void test_two_entries_serving_one_layer_are_refused() {
-    IFE_CHECK(refused(slide({.edit = [](auto& e, const Blocks&) { e.push_back(e[0]); }}),
+    IFE_CHECK(refused(slide({.edit = [](Entries& e, const Blocks&) { e.push_back(e[0]); }}),
                       "serves layer 0, which entry 0 also serves"));
 }
 
