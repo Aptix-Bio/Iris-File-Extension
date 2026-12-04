@@ -22,15 +22,15 @@ product = "Iris-File-Extension (IFE), the public specification of the Iris slide
 # This repository's own documents, read whole from the default branch; a missing one fails the
 # review by name. development/ holds the design (development/README.md): the layering, block
 # governance and decisions (ARCHITECTURE.md) and the pipeline rules (PIPELINE.md).
-# CONTRIBUTING.md holds the append-only wire contract and the code rules; CLAUDE.md the design
-# notes; spec/ the format itself, whose JSON documents are the single source of truth for the
+# CONTRIBUTING.md holds the append-only wire contract and the code rules; development/DESIGN_NOTES.md
+# the design notes; spec/ the format itself, whose JSON documents are the single source of truth for the
 # generated code; generator/README.md and tests/wire/README.md the drift gate and its witness.
 reference_files = [
     "development/README.md",
     "development/ARCHITECTURE.md",
     "development/PIPELINE.md",
     "CONTRIBUTING.md",
-    "CLAUDE.md",
+    "development/DESIGN_NOTES.md",
     "spec/README.md",
     "spec/ife_header.json",
     "spec/ife_fields.json",
@@ -77,7 +77,7 @@ include: a walk over the block graph written as recursion instead of a loop over
 queue; a file mapping without an RAII owner; a public function that does not return an
 `Iris::Result` under `Domain::IRIS_FILE_EXTENSION` or whose body does not run inside
 `boundary()` (src/IFE_Failure.hpp); a value returned other than through the last, non-`const`
-reference parameter; a `switch` over an enumeration with `default:` (CLAUDE.md, Warnings); a bare
+reference parameter; a `switch` over an enumeration with `default:` (DESIGN_NOTES.md, Warnings); a bare
 number where a generated constant or scoped enumeration from spec/ belongs; an object made from a
 descriptor other than by `create_<name>(const <Name>Desc&, <Name>&)`.
 """
@@ -86,7 +86,7 @@ Offsets, sizes, recovery tags and enumeration values are derived from spec/*.jso
 generator; a hand-written copy of one in src/, include/ or tests/ fails. The vocabulary
 Iris-Headers provides (Result, Buffer, Memory and the rest) is reused, never re-implemented. IFE
 defines byte structure only: compression, decompression, colour handling and anything that
-interprets a tile stream belong to Iris-Slide (CLAUDE.md, "Tile stream contents are not this
+interprets a tile stream belong to Iris-Slide (DESIGN_NOTES.md, "Tile stream contents are not this
 library's business") and fail here. One reading is allowed: a reader that takes syntax elements
 from a tile stream's own header (an AV1 sequence header) to check that they agree with IFE's
 blocks, where each agreement is an entry of the schema's `external_check` section in
@@ -124,7 +124,7 @@ file, and a line that cites a removed development/ plan or rule file fails.
 SecurityImpact = """
 IFE parses untrusted files: new parsing of a file, a byte window or a network fetch bounds every
 offset and length against the mapped size before it is used, and a block is used only after its
-`validate()` passes (CLAUDE.md, "The read path"); the recovery scan treats every byte as hostile.
+`validate()` passes (DESIGN_NOTES.md, "The read path"); the recovery scan treats every byte as hostile.
 A new dependency is under a permissive licence (MIT, BSD, Apache-2.0, BSL-1.0, Zlib, ISC) and
 pinned by version and hash.
 """

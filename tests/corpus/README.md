@@ -147,7 +147,7 @@ credited with everything it declared.
 backward from the stream it precedes, so the offset graph has no edge leading
 to it and `generate_file_map` cannot see it at all. Only the recovery census
 found it, and that engine is being rebuilt, so the manifest still declares
-TILE_FRAME and the gate skips it rather than fail on it. See `CLAUDE.md` for
+TILE_FRAME and the gate skips it rather than fail on it. See `development/DESIGN_NOTES.md` for
 why the frame grows backward.
 
 **Optional values, not just optional blocks.** All fifteen nullable offsets are

@@ -358,7 +358,7 @@ void test_attached_enforces_clinical_encoding_membership() {
 // The frame is the one structure in the IFE laid out *backward*: its
 // displacements are negative, measured from the first byte of the tile stream
 // (the byte a TILE_OFFSETS entry names), so VALIDATION sits five bytes before
-// that anchor and stores its own position. See CLAUDE.md for why.
+// that anchor and stores its own position. See DESIGN_NOTES.md for why.
 //
 // Two ways to get it wrong, and they fail differently. Both are pinned here
 // because the layout is confusing relative to everything else in the format.

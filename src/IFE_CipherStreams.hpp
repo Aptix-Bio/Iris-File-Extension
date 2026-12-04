@@ -10,7 +10,7 @@
  * agree on the layout by construction. IFE slices the payloads and never
  * decodes them: what a lane's bytes decode to, the rANS coder's own rules among
  * it, is the decoder's business, which configures itself from the coder's
- * parameters the specification names (R-10.20.22; CLAUDE.md, "Tile stream
+ * parameters the specification names (R-10.20.22; DESIGN_NOTES.md, "Tile stream
  * contents are not this library's business").
  */
 #ifndef IFE_CipherStreams_hpp

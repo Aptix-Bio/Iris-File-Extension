@@ -166,7 +166,7 @@ generated from them (`spec/README.md`, `generator/README.md`).
 ### Types and names
 
 - **A `switch` over an enumeration is exhaustive, with no `default:`**, so a
-  new member is a compile error at every switch that misses it (CLAUDE.md,
+  new member is a compile error at every switch that misses it (DESIGN_NOTES.md,
   Warnings).
 - **The format's values are referred to by their generated names**, which
   come from `spec/*.json`; a name becomes its raw number only at the file.
