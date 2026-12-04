@@ -23,10 +23,11 @@ before opening a PR.
    purpose — the gate compares against it — and is refreshed only as part of a
    reviewed wire change (see "What a wire change requires" below). A witness
    update without a corresponding spec change is a red flag. Its history is
-   not unbroken: it records three deliberate breaks of the invariant, each a
+   not unbroken: it records four deliberate breaks of the invariant, each a
    code-owner decision, the 1.0 `ATTRIBUTE_SIZE` correction, the
-   reassignment of tile encoding value 3 to `TILE_ENCODING_AV1` (D26) and the
-   removal of tile encodings 4 and 5 from the draft 1.1 group (BL-11), all in
+   reassignment of tile encoding value 3 to `TILE_ENCODING_AV1` (D26), the
+   removal of tile encodings 4 and 5 from the draft 1.1 group (BL-11) and the
+   codec cipher made its entries array, `CIPHER` an `ARRAY` (R-10.20.28), all in
    `tests/wire/README.md`.
 4. **The corpus is pinned, not trusted.** `tests/corpus/manifest.json` pins
    each hosted fixture by SHA-256; a re-uploaded file the manifest has not
@@ -42,7 +43,7 @@ guards are not interchangeable:
 |---|---|---|
 | What it is | Every fact the spec puts on the wire — recovery tags, per-version field (name, type, width, offset), entry sizes, enum values, named constants — derived from `spec/*.json` through `generator.model.layout.derive_layout`, the same derivation the emitters use | Real files on disk, pinned by SHA-256, hosted on Cloudflare R2 |
 | When it runs | `python3 generate_IFE.py --validate` — before generation, before any C++ compiles, in CI | `ctest` — after a full build |
-| Coverage | **All 24 blocks, every version group, every enum member, every constant** | **All 24 block types**, plus the optional tile frame, across one witness per version (1.0 and 1.1, frozen at ratification), the 1.1 witness carrying the codec cipher — so 1.1 additions are covered by real bytes, not only by the contract |
+| Coverage | **All 23 blocks, every version group, every enum member, every constant** | **All 23 block types**, plus the optional tile frame, across one witness per version (1.0 and 1.1, frozen at ratification), the 1.1 witness carrying the codec cipher — so 1.1 additions are covered by real bytes, not only by the contract |
 | What it catches | Any shipped field moved, widened, retyped or removed; any enum or constant value changed | Anything that stops a real file decoding end-to-end — including derivation bugs the witness shares with the generator |
 | What it permits | Additions, silently — that is what append-only means | — |
 | Error it gives | Names the field and both offsets, e.g. `CHANGED blocks.TILE_TABLE.fields.1.0: 'X_EXTENT' ['u32', 4, 36] → ['u32', 4, 40]` | A failed test; the bisect is yours |

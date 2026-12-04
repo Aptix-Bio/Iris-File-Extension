@@ -397,7 +397,7 @@ the file header, one dependent request at a time.
   where ICC_PROFILE_OFFSET is NULL_OFFSET.
 * CIPHER_RUN_OFFSET *shall* equal the tile table's CIPHER_OFFSET, and
   CIPHER_RUN_SIZE *shall* encode the length of a range beginning there that
-  holds the codec cipher and its entries array (<<ife-cipher>>).
+  holds the codec cipher (<<ife-cipher>>).
   CIPHER_RUN_SIZE *shall* be zero where CIPHER_RUN_OFFSET is NULL_OFFSET.
 * A reader *shall* use the cipher run in place of the individual block
   ranges only when every block the cipher's entries name lies inside it, and
@@ -467,52 +467,6 @@ and uses 256 always. A file that sets it to any other value is readable by an
 IFE version 1.0 reader implementation, which renders it incorrectly. This is
 the only field added in 1.1 whose absence changes what an IFE version 1.0
 reader implementation computes.
-
-[[ife-cipher]]
-==== Codec Cipher
-
-include::{generated}/layout/CIPHER.adoc[]
-
-The codec cipher is __optional__. It holds what a decoder needs beyond the
-tile streams themselves: an ONNX model that corrects decoded tiles, a codebook
-of further corrections, the entropy tables that compressed streams are coded
-against, or the location of each tile's cipher stream. Every kind
-of payload is defined in this specification, so any reader can decode what a
-slide carries, whatever licence its encoder required. The block is a directory: its
-ENTRIES_OFFSET addresses an array of entries (<<ife-cipher-entries>>), each
-serving a range of layers and holding a slot for each block those layers use.
-
-In a file written under IFE version 1.0 the codec cipher was reserved: it is
-the universal header alone, and a reader treats it as carrying no entries.
-
-* ENTRIES_OFFSET *shall* contain a valid offset to the cipher entries array.
-* An encoder *should* write the codec cipher, its entries array and every
-  block an entry names back to back, beginning with the codec
-  cipher, and record that run in the file summary (<<ife-file-summary>>), so
-  that a reader fetching byte ranges reads them in one request. This
-  specification requires no block order: the entries locate every block
-  wherever it lies. The cipher streams are not part of the run.
-* A reader *shall* read the entries as <<ife-cipher-entries>> states and
-  *shall not* require any entry in order to draw tiles that the tile streams
-  alone decode. A reader *may* draw a slide's tiles without applying its
-  codec cipher.
-
-NOTE: An encoder that writes a codec cipher chooses its tile streams' quality
-expecting the cipher's entries to be applied, so a reader that draws the tile
-streams alone draws them at that quality, uncorrected.
-
-Each part of the codec cipher is optional, at three levels:
-
-. *No codec cipher.* TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET, and every tile
-  is drawn as its stream decodes.
-. *An ONNX model without a codebook.* An entry names an ONNX model, and its
-  other slots are NULL_OFFSET. Every tile it serves takes the model's
-  correction alone.
-. *A codebook with every tile's stream omitted.* Every OFFSET of the cipher
-  stream offsets array is NULL_TILE (<<ife-cipher-stream-offsets>>), and
-  every tile takes the model's correction alone. An encoder that uses no
-  codebook entry *should* omit the codebook, its tables and its stream
-  offsets, as in the level above, since they cost bytes and select nothing.
 
 [[ife-metadata]]
 ==== Metadata
@@ -1070,16 +1024,59 @@ include::{generated}/layout/ANNOTATION_GROUP_BYTES.adoc[]
 * The count *shall* encode the total byte size of the array: for each
   group, the label character bytes plus three bytes per member identifier.
 
-[[ife-cipher-entries]]
-==== Cipher Entries Array
+[[ife-cipher]]
+==== Codec Cipher
 
-include::{generated}/layout/CIPHER_ENTRIES.adoc[]
+include::{generated}/layout/CIPHER.adoc[]
 
-include::{generated}/layout/CIPHER_ENTRIES_entry.adoc[]
+include::{generated}/layout/CIPHER_entry.adoc[]
 
-Each entry serves the layers FIRST_LAYER to LAST_LAYER and holds a slot for
-each block those layers use. One block may fill a slot in more than one entry,
-as when one model serves two ranges of layers that use different codebooks.
+The codec cipher is __optional__. It holds what a decoder needs beyond the
+tile streams themselves: an ONNX model that corrects decoded tiles, a codebook
+of further corrections, the entropy tables that compressed streams are coded
+against, or the location of each tile's cipher stream. Every kind of payload is
+defined in this specification, so any reader can decode what a slide carries,
+whatever licence its encoder required. The tile table's CIPHER_OFFSET
+(<<ife-tile-table>>) addresses it. It is an array of entries: each serves the
+layers FIRST_LAYER to LAST_LAYER and holds a slot for each block those layers
+use. One block may fill a slot in more than one entry, as when one model serves
+two ranges of layers that use different codebooks.
+
+IFE version 1.0 reserved the codec cipher as a block of the universal header
+alone, allowed only under the reserved TILE_ENCODING_IRIS. This version reads
+the codec cipher as the array above in a file of any version; its entries hold
+no field at version 1.0, so a reader finds no entry in a 1.0 file whose
+codec cipher is an array. A 1.0 file that carries the reserved header alone
+fails validation, since the array header is not there.
+
+* An encoder *should* write the codec cipher and every block an entry names
+  back to back, beginning with the codec cipher, and record that run in the
+  file summary (<<ife-file-summary>>), so that a reader fetching byte ranges
+  reads them in one request. This specification requires no block order: the
+  entries locate every block wherever it lies. The cipher streams are not part
+  of the run.
+* A reader *shall not* require any entry in order to draw tiles that the tile
+  streams alone decode. A reader *may* draw a slide's tiles without applying
+  its codec cipher.
+
+NOTE: An encoder that writes a codec cipher chooses its tile streams' quality
+expecting the cipher's entries to be applied, so a reader that draws the tile
+streams alone draws them at that quality, uncorrected.
+
+Each part of the codec cipher is optional, at three levels:
+
+. *No codec cipher.* TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET, and every tile
+  is drawn as its stream decodes.
+. *An ONNX model without a codebook.* An entry names an ONNX model, and its
+  other slots are NULL_OFFSET. Every tile it serves takes the model's
+  correction alone.
+. *A codebook with every tile's stream omitted.* Every OFFSET of the cipher
+  stream offsets array is NULL_TILE (<<ife-cipher-stream-offsets>>), and
+  every tile takes the model's correction alone. An encoder that uses no
+  codebook entry *should* omit the codebook, its tables and its stream
+  offsets, as in the level above, since they cost bytes and select nothing.
+
+Each entry is read as follows.
 
 * FIRST_LAYER *shall* not exceed LAST_LAYER, and LAST_LAYER *shall* be less
   than the number of layers (<<ife-layer-extents>>). An entry that serves
@@ -1107,7 +1104,7 @@ ENTROPY_TABLES_OFFSET may name tables whatever the other slots hold.
 include::{generated}/layout/CIPHER_ONNX_MODEL.adoc[]
 
 A small neural network that a viewer runs on each decoded tile of the layers
-its entry serves (<<ife-cipher-entries>>), to correct what the tile encoding
+its entry serves (<<ife-cipher>>), to correct what the tile encoding
 lost. The encoder trains it on the slide that stores it. The model file
 occupies the COUNT bytes after the header, beginning at the block's offset
 plus the header size with no alignment.

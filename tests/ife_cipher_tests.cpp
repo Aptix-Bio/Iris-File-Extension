@@ -43,7 +43,7 @@ using ::Iris::BYTE;
 using ::Iris::File::Builder;
 using ::Iris::File::Offset;
 using ::Iris::File::Size;
-using Entries = std::vector<b::CipherEntry>;   ///< a directory's entries, as the Builder takes them
+using Entries = std::vector<b::CipherEntry>;   ///< the codec cipher's entries, as the Builder takes them
 
 namespace {
 
@@ -170,8 +170,7 @@ Offset compose(const Builder& builder, const Cipher& c) {
                                             .ONNX_MODEL_OFFSET = at.model, .CODEBOOK_OFFSET = at.codebook,
                                             .ENTROPY_TABLES_OFFSET = at.tables, .STREAM_OFFSETS_OFFSET = at.streams}};
     if (c.edit) c.edit(entries, at);
-    const Offset entries_at = builder->append(b::CipherEntriesCreateInfo{.entries = entries});
-    return builder->append(b::CipherCreateInfo{.ENTRIES_OFFSET = entries_at});
+    return builder->append(b::CipherCreateInfo{.entries = entries});
 }
 
 /// A Builder over a pyramid of one-row layers, `tiles[l]` tiles in layer l.
@@ -269,7 +268,7 @@ void test_two_entries_on_their_own_layers_validate() {
                      .STREAM_OFFSETS_OFFSET = k::NULL_OFFSET}); }}, {1, 1})));
 }
 
-// ---- each entry's slots (spec: ife-cipher-entries) ------------------------ //
+// ---- each entry's slots (spec: ife-cipher) ------------------------ //
 
 void test_an_entry_naming_no_block_is_refused() {
     IFE_CHECK(refused(slide({.edit = [](Entries& e, const Blocks&) {
@@ -751,7 +750,7 @@ void test_a_slide_without_a_cipher_has_no_lanes() {
     std::filesystem::remove(path);
 }
 
-// ---- the Parser's entries (spec: ife-cipher-entries) -------------------- //
+// ---- the Parser's entries (spec: ife-cipher) -------------------- //
 // R-10.20.16 (RTM Cipher_02).
 
 // RTM Cipher_02
@@ -901,8 +900,8 @@ void test_lanes_of_a_stream_format_this_build_cannot_slice_are_refused_naming_it
 }
 
 void test_a_1_0_cipher_is_reserved_and_names_no_entry() {
-    // At 1.0 CIPHER is a bare, reserved header: ENTRIES_OFFSET is 1.1's, so a
-    // 1.0 reader of the same bytes finds no entry and no lanes.
+    // At 1.0 the codec cipher is reserved: every field of its entries is 1.1's,
+    // so a 1.0 reader of the same bytes finds no entry and no lanes.
     const auto f = stamped(slide({}), 1, 0);
     IFE_CHECK(validates(f));
     const ::Iris::File::Parser parser(::Iris::File::FileAccessInfo{f.data(), f.size()});
@@ -911,6 +910,23 @@ void test_a_1_0_cipher_is_reserved_and_names_no_entry() {
     std::array<std::span<const BYTE>, 4> lanes{};
     std::uint8_t count = 9;
     IFE_CHECK(parser.cipher_lanes(0, 0, lanes, count).succeeded() && count == 0);
+}
+
+void test_a_1_0_file_carrying_the_reserved_header_alone_is_refused() {
+    // R-10.20.28 (RTM Cipher_01): 1.0 reserved the codec cipher as the universal
+    // header alone, VALIDATION and RECOVERY. Read as the array it now is, such a
+    // block has no array header, so a 1.0 file that carries one fails validation
+    // (spec, Codec Cipher).
+    // The universal header ends where the array header's STRIDE begins: 10 bytes.
+    constexpr Size RESERVED_HEADER = b::CIPHER::offset::STRIDE;
+    const Builder builder = pyramid_builder({1});
+    const Offset  at      = builder->claim(RESERVED_HEADER);
+    ::Iris::File::store<std::uint64_t>(builder->base() + at + b::CIPHER::offset::VALIDATION, at);
+    ::Iris::File::store<std::uint16_t>(builder->base() + at + b::CIPHER::offset::RECOVERY,
+                                       static_cast<std::uint16_t>(k::RecoveryCodes::RECOVER_CIPHER));
+    // Refused at the array header: the bytes after the reserved block are read as
+    // STRIDE and COUNT, and the message names the block.
+    IFE_CHECK(refused(stamped(finished(builder, {1}, at), 1, 0), "CIPHER."));
 }
 
 void test_a_codebook_breaking_its_layout_is_not_read() {
@@ -1051,6 +1067,7 @@ int main() {
     test_a_newer_files_stream_format_is_left_to_its_decoder();
     test_lanes_of_a_stream_format_this_build_cannot_slice_are_refused_naming_it();
     test_a_1_0_cipher_is_reserved_and_names_no_entry();
+    test_a_1_0_file_carrying_the_reserved_header_alone_is_refused();
     test_a_slot_naming_a_block_of_another_kind_is_refused_naming_it();
     test_a_row_whose_length_passes_a_32_bit_size_is_refused();
     test_a_row_whose_symbol_count_lies_past_the_payload_is_refused_naming_it();

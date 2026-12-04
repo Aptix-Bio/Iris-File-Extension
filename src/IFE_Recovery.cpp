@@ -286,7 +286,7 @@ Board take_census(const BYTE* base, Size size, const FileMap& scan_map) {
             continue;
         const bool shared = std::all_of(claimants.begin(), claimants.end(), [&](size_t i) {
             return intact[i].slot.repr == Recovery::SlotRepr::Nested ||
-                   parented_by(i, k::RecoveryCodes::RECOVER_CIPHER_ENTRIES);
+                   parented_by(i, k::RecoveryCodes::RECOVER_CIPHER);
         });
         for (const size_t i : claimants) {
             if (shared || (i == claimants.front() && intact[i].slot.parent == HEADER_PARENT))

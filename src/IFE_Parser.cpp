@@ -99,18 +99,19 @@ bool names(const Block& block, std::string_view what) {
 // RTM Cipher_02
 /// The cipher entry serving @p layer, or std::nullopt when the slide has no
 /// cipher or no entry serves the layer; the first that serves it answers, as
-/// the validator lets only one. CIPHER and its entries are optional slots
-/// (names).
+/// the validator lets only one. The codec cipher, the entries array, is an
+/// optional slot (names).
 /// Preconditions: the slide lifted, so its header and tile table validated.
-std::optional<b::CIPHER_ENTRIES::CIPHER_ENTRY> serving_entry(const FileAccessInfo& info, uint32_t layer) {
+std::optional<b::CIPHER::CIPHER_ENTRY> serving_entry(const FileAccessInfo& info, uint32_t layer) {
     const b::FILE_HEADER header = versioned_root(info.file_ptr, info.file_size);
     const b::CIPHER      cipher = header.tile_table_offset().cipher_offset();
     if (!names(cipher, "the codec cipher")) return std::nullopt;
-    const b::CIPHER_ENTRIES entries = cipher.entries_offset();
-    if (!names(entries, "the cipher entries array")) return std::nullopt;   // a 1.0 cipher: reserved, no entries
-    for (uint32_t i = 0; i < entries.count(); ++i) {
-        const auto e = entries.entry(i);
-        if (layer >= e.first_layer().value_or(0) && layer <= e.last_layer().value_or(0)) return e;
+    for (uint32_t i = 0; i < cipher.count(); ++i) {
+        const auto e     = cipher.entry(i);
+        const auto first = e.first_layer();
+        const auto last  = e.last_layer();
+        if (!first || !last) return std::nullopt;   // a 1.0 cipher: reserved, its entries hold no field
+        if (layer >= *first && layer <= *last) return e;
     }
     return std::nullopt;
 }

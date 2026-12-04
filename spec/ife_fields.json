@@ -243,7 +243,7 @@
               "type": "offset",
               "points_to": "CIPHER",
               "nullable": true,
-              "description": "Offset of the codec cipher, the directory of a decoder's ONNX models, codebooks, tables and per-tile cipher streams, or NULL_OFFSET when the slide carries none."
+              "description": "Offset of the codec cipher, the entries naming a decoder's ONNX models, codebooks, tables and per-tile cipher streams, or NULL_OFFSET when the slide carries none."
             },
             {
               "name": "TILE_OFFSETS_OFFSET",
@@ -280,31 +280,65 @@
         }
       }
     },
+    "// MARK: - CODEC CIPHER": "The codec cipher's entries array, placed here by its recovery tag, which 1.0 assigned; the payload blocks its entries address follow the file summary.",
     "CIPHER": {
-      "primitive": "BLOCK",
+      "primitive": "ARRAY",
       "recovery_tag": "RECOVER_CIPHER",
-      "description": "The slide's decode-side data: a directory of entries, each serving a range of layers with a slot for each block those layers use, an ONNX model that corrects decoded tiles, a codebook of further corrections, the entropy tables that compressed streams are coded against and the offsets of the per-tile cipher streams, every block defined openly here so that any reader can decode what it carries. Any tile encoding may carry it, and TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET when a slide carries none. In IFE 1.0 the block was reserved and is the universal header alone.",
+      "description": "The slide's decode-side data, as one entry for each range of layers it serves, each holding a slot for each block those layers use: an ONNX model that corrects decoded tiles, a codebook of further corrections, the entropy tables that compressed streams are coded against and the offsets of the per-tile cipher streams, every block defined openly here so that any reader can decode what it carries. Any tile encoding may carry it, and TILE_TABLE.CIPHER_OFFSET is NULL_OFFSET when a slide carries none. A reader steps by STRIDE, so slots a later version appends are skipped by an earlier reader. In IFE 1.0 the codec cipher was reserved, and its entries hold no field at that version.",
       "fields": {
         "ife_version": {
-          "1.0": [],
-          "1.1": [
-            {
-              "name": "ENTRIES_OFFSET",
-              "type": "offset",
-              "points_to": "CIPHER_ENTRIES",
-              "nullable": false,
-              "description": "Offset of the cipher entries array, which lists, for each range of layers, the blocks a viewer uses to correct those layers' decoded tiles.",
-              "conformance": {
-                "level": "shall",
-                "clause": "ife-cipher",
-                "non_null": true,
-                "requirement": "contain the file offset location of a valid cipher entries array"
+          "1.0": []
+        }
+      },
+      "entry": {
+        "name": "CIPHER_ENTRY",
+        "fields": {
+          "ife_version": {
+            "1.1": [
+              {
+                "name": "FIRST_LAYER",
+                "type": "u16",
+                "description": "The lowest-resolution layer this entry serves, as an index into the layer extents array, where 0 is the lowest resolution."
+              },
+              {
+                "name": "LAST_LAYER",
+                "type": "u16",
+                "description": "The highest-resolution layer this entry serves, as an index into the layer extents array; at least FIRST_LAYER. The entry serves every layer from FIRST_LAYER to LAST_LAYER."
+              },
+              {
+                "name": "ONNX_MODEL_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_ONNX_MODEL",
+                "nullable": true,
+                "description": "Offset of the ONNX model a viewer runs on these layers' decoded tiles to correct them, or NULL_OFFSET when the entry has no model."
+              },
+              {
+                "name": "CODEBOOK_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_CODEBOOK",
+                "nullable": true,
+                "description": "Offset of the codebook, a list of small corrections from which each 4x4 pixel cell of a tile may take one, added after the model's; NULL_OFFSET when the entry has none. Requires a model."
+              },
+              {
+                "name": "ENTROPY_TABLES_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_ENTROPY_TABLES",
+                "nullable": true,
+                "description": "Offset of the entropy tables, the symbol frequencies against which these layers' compressed streams are coded; NULL_OFFSET when the entry has none."
+              },
+              {
+                "name": "STREAM_OFFSETS_OFFSET",
+                "type": "offset",
+                "points_to": "CIPHER_STREAM_OFFSETS",
+                "nullable": true,
+                "description": "Offset of the array locating each of these layers' tiles' cipher streams, compressed against the entry's entropy tables; NULL_OFFSET when the entry has none. Requires entropy tables, and a codebook when the streams are VQ index streams."
               }
-            }
-          ]
+            ]
+          }
         }
       }
     },
+    "// MARK: - HEADER BLOCKS, CONTINUED": "The metadata and attributes blocks, after the codec cipher in recovery-tag order.",
     "METADATA": {
       "primitive": "BLOCK",
       "recovery_tag": "RECOVER_METADATA",
@@ -880,7 +914,7 @@
               "type": "offset",
               "points_to": "CIPHER",
               "nullable": true,
-              "description": "Offset of the cipher run, which begins at the CIPHER block and is meant to hold it, its entries array and every payload block they address; NULL_OFFSET when no CIPHER block is encoded."
+              "description": "Offset of the cipher run, which begins at the CIPHER array and is meant to hold it and every payload block its entries address; NULL_OFFSET when no CIPHER array is encoded."
             },
             {
               "name": "CIPHER_RUN_SIZE",
@@ -891,59 +925,7 @@
         }
       }
     },
-    "// MARK: - CIPHER": "The cipher directory and the payload blocks it addresses, in recovery-tag order after the file summary.",
-    "CIPHER_ENTRIES": {
-      "primitive": "ARRAY",
-      "recovery_tag": "RECOVER_CIPHER_ENTRIES",
-      "description": "The cipher directory: one entry for each range of layers the cipher serves, holding a slot for each block those layers use. A reader steps by STRIDE, so slots a later version appends are skipped by an earlier reader.",
-      "entry": {
-        "name": "CIPHER_ENTRY",
-        "fields": {
-          "ife_version": {
-            "1.1": [
-              {
-                "name": "FIRST_LAYER",
-                "type": "u16",
-                "description": "The lowest-resolution layer this entry serves, as an index into the layer extents array, where 0 is the lowest resolution."
-              },
-              {
-                "name": "LAST_LAYER",
-                "type": "u16",
-                "description": "The highest-resolution layer this entry serves, as an index into the layer extents array; at least FIRST_LAYER. The entry serves every layer from FIRST_LAYER to LAST_LAYER."
-              },
-              {
-                "name": "ONNX_MODEL_OFFSET",
-                "type": "offset",
-                "points_to": "CIPHER_ONNX_MODEL",
-                "nullable": true,
-                "description": "Offset of the ONNX model a viewer runs on these layers' decoded tiles to correct them, or NULL_OFFSET when the entry has no model."
-              },
-              {
-                "name": "CODEBOOK_OFFSET",
-                "type": "offset",
-                "points_to": "CIPHER_CODEBOOK",
-                "nullable": true,
-                "description": "Offset of the codebook, a list of small corrections from which each 4x4 pixel cell of a tile may take one, added after the model's; NULL_OFFSET when the entry has none. Requires a model."
-              },
-              {
-                "name": "ENTROPY_TABLES_OFFSET",
-                "type": "offset",
-                "points_to": "CIPHER_ENTROPY_TABLES",
-                "nullable": true,
-                "description": "Offset of the entropy tables, the symbol frequencies against which these layers' compressed streams are coded; NULL_OFFSET when the entry has none."
-              },
-              {
-                "name": "STREAM_OFFSETS_OFFSET",
-                "type": "offset",
-                "points_to": "CIPHER_STREAM_OFFSETS",
-                "nullable": true,
-                "description": "Offset of the array locating each of these layers' tiles' cipher streams, compressed against the entry's entropy tables; NULL_OFFSET when the entry has none. Requires entropy tables, and a codebook when the streams are VQ index streams."
-              }
-            ]
-          }
-        }
-      }
-    },
+    "// MARK: - CIPHER": "The payload blocks the codec cipher's entries address, in recovery-tag order after the file summary.",
     "CIPHER_ONNX_MODEL": {
       "primitive": "BYTE_ARRAY",
       "recovery_tag": "RECOVER_CIPHER_ONNX_MODEL",
