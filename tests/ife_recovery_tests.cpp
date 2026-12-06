@@ -160,7 +160,9 @@ std::vector<BYTE> shared_model_slide() {
         .CIPHER_OFFSET = cipher_at, .TILE_OFFSETS_OFFSET = tiles_at, .LAYER_EXTENTS_OFFSET = extents_at,
         .X_EXTENT = 512, .Y_EXTENT = 256, .TILE_LENGTH = 256});
     const Offset metadata_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
-    builder.finalize({.tileTable = table_at, .metadata = metadata_at});
+    // The placement names the cipher's run in the FILE_SUMMARY the Builder
+    // reserves after the header (SB-1.3).
+    builder.finalize({.tileTable = table_at, .metadata = metadata_at, .cipher = placed});
     return {builder->base(), builder->base() + builder.head()};
 }
 
@@ -312,7 +314,9 @@ void test_newer_writer_skew_is_not_a_hole() {
 std::vector<BYTE> newer_framed_slide(std::uint16_t major, std::uint16_t minor) {
     constexpr Size STREAM = 16;
     constexpr Size APPENDED = 4;   // the newer writer's frame field
-    const Builder builder = Builder::create({.capacity = Size{1} << 20});
+    // No FILE_SUMMARY: this writer seals its own header, naming none, so a
+    // reserved summary would be a run of unwritten bytes (SB-1.3).
+    const Builder builder = Builder::create({.capacity = Size{1} << 20, .summary = false});
     const Offset meta_at = builder->append(b::MetadataCreateInfo{.MICRONS_PIXEL = 0.25f});
     std::vector<b::TileOffsetEntry> tiles;
     for (std::uint32_t i = 0; i < 2; ++i) {
@@ -535,6 +539,39 @@ void census_single_flip_sweep(std::vector<BYTE> f, const char* fixture) {
     IFE_CHECK(total_wrong == 0);
 }
 
+// RTM Recovery_01
+// A block's fields have a size its type and the file's version set, with no
+// count or length a flip could change, so a tile entry damaged to point inside
+// them is the one thing wrong: the census opens that entry alone and keeps the
+// stream the block abuts. The Builder writes a stream right after its FILE_SUMMARY
+// (SB-1.3), so an unframed stream there has the summary as its one neighbour
+// before it, and the moved stream's own frame as its neighbour after.
+void test_a_tile_entry_moved_into_a_block_opens_that_entry_alone() {
+    const std::vector<BYTE> clean = ife_builder_fixture(false);
+    const Recovery::Census c0 = census_of(clean);
+    const b::FILE_HEADER header{clean.data(), 0, clean.size(), b::VERSION_WRITTEN};
+    const Offset summary = header.summary_offset().__offset;
+    const Offset table   = header.tile_table_offset().__offset;
+    IFE_CHECK(summary != k::NULL_OFFSET);
+    constexpr Offset INSIDE = 13;   // past the block's signature, within its fields
+    for (const Offset block : {summary, table})
+        for (const Recovery::Edge& e : c0.edges) {
+            if (e.slot.repr != Recovery::SlotRepr::TileEntry) continue;
+            std::vector<BYTE> f = clean;
+            BYTE* word = f.data() + e.slot.seat;
+            constexpr std::uint64_t OFFSET_MASK = (std::uint64_t{1} << 40) - 1;   // a tile entry's u40 OFFSET
+            const std::uint64_t entry = ::Iris::File::load<std::uint64_t>(word);
+            ::Iris::File::store<std::uint64_t>(word, (entry & ~OFFSET_MASK) | (block + INSIDE));
+            const Recovery::Census c = census_of(f);
+            IFE_CHECK(c.points.size() == 1);
+            if (c.points.size() != 1)
+                std::fprintf(stderr, "    the entry at seat %llu moved into the block at %llu opened %zu points\n",
+                             static_cast<unsigned long long>(e.slot.seat), static_cast<unsigned long long>(block),
+                             c.points.size());
+            if (!c.points.empty()) IFE_CHECK(c.points.front().slot.seat == e.slot.seat);
+        }
+}
+
 void test_census_single_flips() {
     for (const char* name : {"v1_0_witness.test_slide", "v1_1_witness.test_slide"})
         census_single_flip_sweep(ife_load_fixture(g_corpus_dir, name), name);
@@ -558,6 +595,7 @@ int main(int argc, char** argv) {
     test_newer_writer_skew_is_not_a_hole();
     test_newer_writer_frame_skew_is_not_a_hole();
     test_a_file_before_frames_loses_no_frame();
+    test_a_tile_entry_moved_into_a_block_opens_that_entry_alone();
     test_census_single_flips();
 
     if (g_failures) {

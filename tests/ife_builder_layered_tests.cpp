@@ -33,6 +33,11 @@
  *     refused by name and write nothing.
  *   - TILE_TABLE is 46 bytes at 1.1 (decided 2026-11-29): MIP_LEVELS left the
  *     draft group, so TILE_LENGTH is its last field.
+ *   - The summary (SB-1.3, D32): reserved right after the header before the
+ *     first claim, and filled at `finalize` with each listed block's own
+ *     offset and extent, the codec cipher's run included; `summary = false`
+ *     writes none and claims from the header's end; a cipher placement that
+ *     disagrees with the tile table is refused, naming both offsets.
  *
  * Self-contained (no framework). Non-zero exit on failure.
  */
@@ -50,6 +55,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace Iris;
@@ -668,6 +674,109 @@ int main() {
     // generator's, so a later version that appends to TILE_TABLE leaves this
     // check on 1.1 standing.
     IFE_CHECK(b::TILE_TABLE::header_size_v1_1 == b::TILE_TABLE::header_size_v1_0 + sizeof(uint16_t));
+
+    // ---- (l) the summary, reserved after the header and filled at finalize -- //
+    // SB-1.3 (RTM Write_05): a reader that fetches byte ranges opens a slide in
+    // two requests, the header with the summary, then the blocks it lists.
+    {
+        const Builder builder = Builder::create({.capacity = 1ULL << 20});
+        IFE_CHECK(builder.head() == b::FILE_HEADER::header_size + b::FILE_SUMMARY::header_size);
+        builder.set_tile_table(two_layers());
+        append_all(builder, 4);
+        const Placed placed = write_structure(builder, two_layers(), some_metadata());
+
+        const FileAccessInfo at{builder->base(), builder.head()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        const b::FILE_HEADER header{at.file_ptr, 0, at.file_size, b::VERSION_WRITTEN};
+        const b::FILE_SUMMARY summary = header.summary_offset();
+        IFE_CHECK(summary.__offset == b::FILE_HEADER::header_size);   // right after the header
+        IFE_CHECK(summary.in_bounds());
+        if (summary.in_bounds()) {
+            const b::TILE_TABLE table{at.file_ptr, placed.table, at.file_size, b::VERSION_WRITTEN};
+            const b::METADATA metadata{at.file_ptr, placed.metadata, at.file_size, b::VERSION_WRITTEN};
+            const b::ICC_PROFILE icc{at.file_ptr, placed.icc, at.file_size, b::VERSION_WRITTEN};
+            IFE_CHECK(summary.tile_table_offset().__offset == placed.table);
+            IFE_CHECK(summary.tile_table_size() == table.extent());
+            IFE_CHECK(summary.layer_extents_offset().__offset == table.layer_extents_offset().__offset);
+            IFE_CHECK(summary.layer_extents_size() == table.layer_extents_offset().extent());
+            IFE_CHECK(summary.tile_offsets_offset().__offset == table.tile_offsets_offset().__offset);
+            IFE_CHECK(summary.tile_offsets_size() == table.tile_offsets_offset().extent());
+            IFE_CHECK(summary.metadata_offset().__offset == placed.metadata);
+            IFE_CHECK(summary.metadata_size() == metadata.extent());
+            IFE_CHECK(summary.icc_profile_offset().__offset == placed.icc);
+            IFE_CHECK(summary.icc_profile_size() == icc.extent());
+            IFE_CHECK(summary.cipher_run_offset().__offset == k::NULL_OFFSET);
+            IFE_CHECK(summary.cipher_run_size() == 0U);
+        }
+        // Every tile stream lies past the summary: the reservation came first.
+        const Abstraction::File file = lifted(at);
+        for (const auto& layer : file.tileTable.layers)
+            for (const auto& tile : layer)
+                IFE_CHECK(tile.offset >= b::FILE_HEADER::header_size + b::FILE_SUMMARY::header_size);
+    }
+    {
+        // No summary: today's layout, the first claim at the header's end.
+        const Builder builder = Builder::create({.capacity = 1ULL << 20, .summary = false});
+        IFE_CHECK(builder.head() == b::FILE_HEADER::header_size);
+        builder.set_tile_table(two_layers());
+        append_all(builder, 1);
+        write_structure(builder, two_layers(), some_metadata());
+        const FileAccessInfo at{builder->base(), builder.head()};
+        IFE_CHECK(validate_file_structure(at).succeeded());
+        const b::FILE_HEADER header{at.file_ptr, 0, at.file_size, b::VERSION_WRITTEN};
+        IFE_CHECK(header.summary_offset().__offset == k::NULL_OFFSET);
+    }
+    {
+        // On the caller's arena the header is the caller's, so nothing is
+        // reserved: the first claim lands at the caller's head.
+        constexpr Offset CALLERS_HEAD = 4096;
+        ::Iris::Memory memory;
+        IFE_CHECK(::Iris::create_memory({.capacity = 1U << 20}, memory).succeeded());
+        const Builder builder = Builder::create({.memory = &memory, .head = CALLERS_HEAD});
+        IFE_CHECK(builder.head() == CALLERS_HEAD);
+    }
+    {
+        // The codec cipher's run: the summary names what append_cipher placed,
+        // and a placement the tile table does not name is refused.
+        const std::vector<BYTE> model(16, 0x5A);
+        const std::vector<CipherEntryInfo> entries = {{.firstLayer = 0, .lastLayer = 1, .model = model}};
+        const auto build = [&](bool name_the_cipher) {
+            const Builder builder = Builder::create({.capacity = 1ULL << 20});
+            builder.set_tile_table(two_layers());
+            append_all(builder, 1);
+            CipherRunPlacement placement{};
+            IFE_CHECK(builder.append_cipher(entries, placement).succeeded());
+            const auto grid = two_layers();
+            const Offset tiles_at   = builder->append(b::TileOffsetsCreateInfo{.entries = builder.tile_offsets()});
+            const Offset extents_at = builder->append(b::LayerExtentsCreateInfo{.entries = {
+                {.X_TILES = 1, .Y_TILES = 1, .SCALE = 0.5f}, {.X_TILES = 2, .Y_TILES = 2, .SCALE = 1.0f}}});
+            const Offset table_at = builder->append(b::TileTableCreateInfo{
+                .ENCODING = k::TileEncodings::TILE_ENCODING_JPEG, .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
+                .CIPHER_OFFSET = placement.at, .TILE_OFFSETS_OFFSET = tiles_at, .LAYER_EXTENTS_OFFSET = extents_at,
+                .X_EXTENT = grid.extent.width, .Y_EXTENT = grid.extent.height, .TILE_LENGTH = grid.tileLength});
+            const Offset metadata_at = builder->append(b::MetadataCreateInfo{});
+            const BuilderFinalizeInfo finish{.tileTable = table_at, .metadata = metadata_at,
+                                             .cipher = name_the_cipher ? placement : CipherRunPlacement{}};
+            return std::tuple{builder, placement, finish};
+        };
+        {
+            const auto [builder, placement, finish] = build(true);
+            builder.finalize(finish);
+            const FileAccessInfo at{builder->base(), builder.head()};
+            IFE_CHECK(validate_file_structure(at).succeeded());
+            const b::FILE_SUMMARY summary =
+                b::FILE_HEADER{at.file_ptr, 0, at.file_size, b::VERSION_WRITTEN}.summary_offset();
+            IFE_CHECK(summary.cipher_run_offset().__offset == placement.at);
+            IFE_CHECK(summary.cipher_run_size() == placement.runSize);
+            IFE_CHECK(summary.icc_profile_offset().__offset == k::NULL_OFFSET);
+            IFE_CHECK(summary.icc_profile_size() == 0U);
+        }
+        {
+            const auto [builder, placement, finish] = build(false);
+            IFE_CHECK(throws_naming<std::invalid_argument>([&] { builder.finalize(finish); },
+                                                           std::to_string(placement.at)));
+        }
+    }
 
     if (g_failures == 0) std::printf("ife_builder_layered_tests: PASS\n");
     return g_failures == 0 ? 0 : 1;

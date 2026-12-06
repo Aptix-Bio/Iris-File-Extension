@@ -176,7 +176,10 @@ Offset compose(const Builder& builder, const Cipher& c) {
 /// A Builder over a pyramid of one-row layers, `tiles[l]` tiles in layer l.
 Builder pyramid_builder(const std::vector<std::uint32_t>& tiles) {
     using namespace ::Iris::File;
-    const Builder builder = Builder::create({.capacity = Size{1} << 20, .tile_frames = false});
+    // No FILE_SUMMARY: these slides compose their ciphers by hand through the
+    // block tier, some deliberately broken, so no cipher run is known to name
+    // in one; the summary's own cases are in ife_builder_layered_tests (SB-1.3).
+    const Builder builder = Builder::create({.capacity = Size{1} << 20, .tile_frames = false, .summary = false});
     BuilderTileTableInfo table;
     table.encoding      = ::Iris::TILE_ENCODING_JPEG;
     table.format        = ::Iris::FORMAT_R8G8B8A8;

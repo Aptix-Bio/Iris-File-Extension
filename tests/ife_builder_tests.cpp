@@ -206,8 +206,19 @@ int main() {
 
     // ---- 5. Capacity is a hard bound (never remapped) ----------------------- //
     {
+        // A 64-byte arena cannot hold the header and the FILE_SUMMARY reserved
+        // after it, so the default refuses it at create, naming the reservation
+        // (SB-1.3); without the summary it is a header and 18 claimable bytes.
+        bool refused = false;
+        try {
+            (void)Iris::File::Builder::create(Iris::File::BuilderCreateInfo{.capacity = 64});
+        } catch (const std::runtime_error& error) {
+            refused = std::string(error.what()).find(std::to_string(
+                          b::FILE_HEADER::header_size + b::FILE_SUMMARY::header_size)) != std::string::npos;
+        }
+        IFE_CHECK(refused);
         const auto tiny = Iris::File::Builder::create(
-            Iris::File::BuilderCreateInfo{.capacity = 64});
+            Iris::File::BuilderCreateInfo{.capacity = 64, .summary = false});
         bool threw = false;
         try {
             // One block far larger than the 64-byte arena.
@@ -224,7 +235,9 @@ int main() {
             Iris::File::BuilderCreateInfo{.capacity = 4ULL * 1024 * 1024});
 
         constexpr int THREADS = 8, CLAIMS_PER_THREAD = 500, CHUNK = 16;
-        constexpr Offset HEADER = b::FILE_HEADER::header_size;
+        // The first claimable byte: past the header and the FILE_SUMMARY the
+        // Builder reserves after it (SB-1.3).
+        constexpr Offset HEADER = b::FILE_HEADER::header_size + b::FILE_SUMMARY::header_size;
         std::mutex mtx;
         std::set<Offset> seen;
         bool overlap = false;
@@ -237,7 +250,7 @@ int main() {
                     const Offset at = shared->claim(CHUNK);
                     std::lock_guard<std::mutex> lock(mtx);
                     // Every chunk must be CHUNK-aligned relative to the first
-                    // claimable byte (the header region comes first) and wholly
+                    // claimable byte (the reserved region comes first) and wholly
                     // distinct.
                     if (at < HEADER || (at - HEADER) % CHUNK != 0 ||
                         !seen.insert(at).second ||

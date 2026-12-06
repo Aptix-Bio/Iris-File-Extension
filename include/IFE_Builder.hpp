@@ -110,11 +110,15 @@ class Builder_t
     std::filesystem::path m_path;
     /// Frame tiles of single-plane layers (Z-stacked layers are always framed).
     bool m_tile_frames = true;
+    /// FILE_SUMMARY reserved right after the header, filled by `finalize`
+    /// (BuilderCreateInfo::summary; false on the caller's arena).
+    bool m_summary = false;
     /// The arena base. Never moves while the builder is open; null once a
     /// file-backed builder has been finalized and its mapping released.
     ::Iris::File::BYTE* m_base;
-    /// Next free offset (lock-free bump). Starts past the FILE_HEADER, whose
-    /// bytes are reserved for `finalize`.
+    /// Next free offset (lock-free bump). Starts past the FILE_HEADER and,
+    /// with `m_summary`, the FILE_SUMMARY after it, whose bytes are reserved
+    /// for `finalize`; the constructor sets it.
     std::atomic<::Iris::File::Offset> m_head{::Iris::File::blocks::FILE_HEADER::header_size};
     /// Set by `finalize`/`seal`; every later write throws.
     std::atomic<bool> m_finalized{false};

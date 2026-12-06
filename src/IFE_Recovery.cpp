@@ -107,6 +107,20 @@ FileMapEntry classify_block(const BYTE* base, Size size, uint32_t version, Offse
     return {Abstraction::entry_for(tag), off, extent};
 }
 
+// RTM Recovery_01
+// The bytes of a block's fields at `version`: its header region, the size its
+// type has at the file's version, which no stamped count or length sets. Never
+// past `extent`, the block's whole size as classify_block measured it within
+// the file, and never shorter than the signature every block opens with.
+Size fields_of(const BYTE* base, Size size, uint32_t version, Offset off, Size extent) {
+    const k::RecoveryCodes tag = tag_at(base, size, off);
+    const Size fields = b::with_block(tag, base, off, size, version, Size{p::BlockHeader::HEADER_SIZE},
+                                      [](const auto& h) -> Size {
+                                          return std::remove_cvref_t<decltype(h)>::header_size_at(h.__version);
+                                      });
+    return std::clamp<Size>(fields, std::min<Size>(Size{p::BlockHeader::HEADER_SIZE}, extent), extent);
+}
+
 // ---- the board: everything recovery knows, in RAM ----
 
 // What a slot's bytes say, read on their own. FastFHIR also has Inline and
@@ -803,12 +817,15 @@ FileMap scan_bytes(const BYTE* base, Size size) {
     // so a flipped STRIDE or COUNT charges the streams the entries really name.
     //
     // What the scan is certain of is the header, which the magic vouches for,
-    // and each block's signature, which its self-offset does. A block's extent
-    // is a claim its tag and lengths make, and the census weighs those.
+    // and each block's fields, which its self-offset vouches for: their size is
+    // the one the block's type has at the file's version, with no count or
+    // length a flip could change, as a reader sizes them. What follows the
+    // fields -- an array's entries, a byte array's bytes -- is a claim its
+    // stamped lengths make, and the census weighs those.
     Board B{.base = base, .size = size, .version = header.__version,
             .newer_file = file_is_newer(base, size)};
     for (const auto& [off, e] : map) {
-        B.cover.emplace(off, off == 0 ? e.size : Size{p::BlockHeader::HEADER_SIZE});
+        B.cover.emplace(off, off == 0 ? e.size : fields_of(base, size, header.__version, off, e.size));
         if (off != 0)
             B.anchors.emplace(off, Anchor{Abstraction::recovery_for(e.type), false, true});
     }
