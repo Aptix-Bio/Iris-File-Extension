@@ -553,7 +553,10 @@ void test_a_tile_entry_moved_into_a_block_opens_that_entry_alone() {
     const Offset summary = header.summary_offset().__offset;
     const Offset table   = header.tile_table_offset().__offset;
     IFE_CHECK(summary != k::NULL_OFFSET);
-    constexpr Offset INSIDE = p::BlockHeader::HEADER_SIZE + 3;   // past the block's signature, within its fields
+    // A seat past the block's signature and within its fields: the summary's and the tile table's fields
+    // run far beyond the signature, so a few bytes in is inside both.
+    constexpr Offset FIELD_BYTES_IN = 3;
+    constexpr Offset INSIDE = p::BlockHeader::HEADER_SIZE + FIELD_BYTES_IN;
     for (const Offset block : {summary, table})
         for (const Recovery::Edge& e : c0.edges) {
             if (e.slot.repr != Recovery::SlotRepr::TileEntry) continue;

@@ -11,7 +11,6 @@
 #include "IFE_Failure.hpp"      // Failure, boundary: append_cipher's Result
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -624,21 +623,13 @@ Parser Builder_t::query() const
 
 namespace {
 // RTM Write_05
-/// A generated block handle the summary lists, as require_valid() reads it.
-template <class Block>
-concept SummarizedBlock = requires(const Block& block) {
-    { Block::type } -> std::convertible_to<const char*>;
-    { block.__offset } -> std::convertible_to<Offset>;
-    static_cast<bool>(block);
-    { block.validate() } -> std::convertible_to<b::Status>;
-};
-
-// RTM Write_05
-/// Refuses @p block unless its handle validates, so a finalize naming an
-/// offset that holds no such block is refused with the check that failed
-/// rather than summarized from whatever bytes lie there. @p named_by says
-/// where the offset came from.
-template <SummarizedBlock Block>
+/// Refuses @p block unless its handle validates, naming the check that
+/// failed: an offset holding no block of that type gives the summary no
+/// extent to record. @p named_by says where the offset came from. The refusal
+/// is the caller's error, so it is std::invalid_argument, as the Builder's
+/// other refusals are until R-9; the Parser's refusal of a block in a file it
+/// reads is a conformance failure.
+template <BlockHandle Block>
 void require_valid(const Block& block, std::string_view named_by)
 {
     if (!block)
@@ -672,6 +663,7 @@ void write_summary(BYTE* base, Offset at, Size size, const BuilderFinalizeInfo& 
                                     "; pass the placement append_cipher returned for the cipher the table names");
     const b::ICC_PROFILE icc = metadata.icc_color_offset();   // empty when none is encoded
     const bool has_icc = icc.__offset != k::NULL_OFFSET;
+    if (has_icc) require_valid(icc, "the METADATA at " + std::to_string(info.metadata));
     const b::Status status = b::store(base, at, b::FileSummaryCreateInfo{
         .TILE_TABLE_OFFSET    = info.tileTable,
         .TILE_TABLE_SIZE      = table.extent(),
