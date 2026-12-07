@@ -380,11 +380,14 @@ jobs:
           persist-credentials: false
       # Emscripten at the release Iris-Slide's JavaScript module pins (its
       # scripts/bootstrap_emsdk.cmake), so this job compiles IFE as the module
-      # links it; the action exports EMSDK, which the preset's toolchain names.
+      # links it; the action exports EMSDK, which the preset's toolchain names,
+      # and caches the SDK in the gitignored .deps/ under a key naming the
+      # version, so a run downloads it only when the pin moves.
       - uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: 6.0.13
-      # WR-1.2: the library a browser reads slides with, where std::size_t is
+          actions-cache-folder: .deps/emsdk-cache
+      # WR-1.2 (RTM Release_03): the library a browser reads slides with, where std::size_t is
       # 32 bits, so code that assumes a 64-bit size_t fails here and nowhere
       # else (shown by a planted static_assert on the pull request).
       - name: Build the static library for wasm32
