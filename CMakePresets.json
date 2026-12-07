@@ -35,6 +35,19 @@
       }
     },
     {
+      "name": "wasm32",
+      "displayName": "The static library for wasm32 with Emscripten (build-wasm32)",
+      "description": "WR-1.2: compiles the library with the Emscripten SDK that $env{EMSDK} names, where std::size_t is 32 bits, so code that assumes a 64-bit size_t fails here. No tests: the build is the check. Makefiles, which the runner has, so the job installs nothing but the SDK.",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build-wasm32",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IFE_BUILD_SHARED": "OFF",
+        "IFE_BUILD_STATIC": "ON"
+      }
+    },
+    {
       "name": "big-endian",
       "displayName": "s390x cross build under QEMU (build-big-endian)",
       "description": "The big-endian build: cross-compiles for s390x and runs every test binary under qemu-s390x (cmake/toolchains/s390x-linux-gnu.cmake). Needs the host packages g++-s390x-linux-gnu and qemu-user.",
@@ -52,7 +65,8 @@
     { "name": "xcode", "configurePreset": "xcode", "configuration": "Debug" },
     { "name": "ninja", "configurePreset": "ninja" },
     { "name": "asan",  "configurePreset": "asan" },
-    { "name": "big-endian", "configurePreset": "big-endian" }
+    { "name": "big-endian", "configurePreset": "big-endian" },
+    { "name": "wasm32", "configurePreset": "wasm32" }
   ],
   "testPresets": [
     {
@@ -79,6 +93,14 @@
         { "type": "configure", "name": "big-endian" },
         { "type": "build",     "name": "big-endian" },
         { "type": "test",      "name": "big-endian" }
+      ]
+    },
+    {
+      "name": "wasm32",
+      "displayName": "Configure and build the static library for wasm32",
+      "steps": [
+        { "type": "configure", "name": "wasm32" },
+        { "type": "build",     "name": "wasm32" }
       ]
     }
   ]
