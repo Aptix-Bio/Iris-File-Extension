@@ -11,6 +11,7 @@
 #include "IFE_Failure.hpp"      // Failure, boundary: append_cipher's Result
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -50,6 +51,7 @@ Builder_t::Builder_t(const Iris::Memory& memory, const BuilderCreateInfo& info)
     // not a stream to seal later.
     if (m_base == nullptr || m_memory.capacity() == 0)
         throw std::runtime_error("IFE Builder: the arena holds no writable mapping");
+    // RTM Write_05
     // The head starts past the FILE_HEADER (see m_head), and past the
     // FILE_SUMMARY reserved after it, so the arena must at least hold what
     // finalize writes there. The summary has a fixed size, so it is reserved
@@ -622,6 +624,30 @@ Parser Builder_t::query() const
 
 namespace {
 // RTM Write_05
+/// A generated block handle the summary lists, as require_valid() reads it.
+template <class Block>
+concept SummarizedBlock = requires(const Block& block) {
+    { Block::type } -> std::convertible_to<const char*>;
+    { block.__offset } -> std::convertible_to<Offset>;
+    static_cast<bool>(block);
+    { block.validate() } -> std::convertible_to<b::Status>;
+};
+
+// RTM Write_05
+/// Refuses @p block unless its handle validates, so a finalize naming an
+/// offset that holds no such block is refused with the check that failed
+/// rather than summarized from whatever bytes lie there. @p named_by says
+/// where the offset came from.
+template <SummarizedBlock Block>
+void require_valid(const Block& block, std::string_view named_by)
+{
+    if (!block)
+        throw std::invalid_argument("IFE Builder: finalize: " + std::string(named_by) + " names " +
+                                    std::string(Block::type) + " at " + std::to_string(block.__offset) +
+                                    ", which does not validate: " + to_result(block.validate()).message);
+}
+
+// RTM Write_05
 /// Fill the FILE_SUMMARY reserved at @p at with the blocks the caller placed:
 /// each listed block's offset as the chain records it and its extent, header
 /// and payload together, read through the generated handles of a file of
@@ -631,17 +657,13 @@ void write_summary(BYTE* base, Offset at, Size size, const BuilderFinalizeInfo& 
 {
     const b::TILE_TABLE table{base, info.tileTable, size, b::VERSION_WRITTEN};
     const b::METADATA   metadata{base, info.metadata, size, b::VERSION_WRITTEN};
-    if (!table.in_bounds() || !metadata.in_bounds())
-        throw std::invalid_argument("IFE Builder: finalize names a TILE_TABLE at " + std::to_string(info.tileTable) +
-                                    " or a METADATA at " + std::to_string(info.metadata) +
-                                    " that does not lie within the " + std::to_string(size) + " bytes written");
+    require_valid(table, "BuilderFinalizeInfo::tileTable");
+    require_valid(metadata, "BuilderFinalizeInfo::metadata");
     const b::LAYER_EXTENTS extents = table.layer_extents_offset();
     const b::TILE_OFFSETS  tiles   = table.tile_offsets_offset();
-    if (!extents.in_bounds() || !tiles.in_bounds())
-        throw std::invalid_argument("IFE Builder: finalize: the TILE_TABLE at " + std::to_string(info.tileTable) +
-                                    " names LAYER_EXTENTS at " + std::to_string(extents.__offset) +
-                                    " and TILE_OFFSETS at " + std::to_string(tiles.__offset) +
-                                    ", which do not both lie within the " + std::to_string(size) + " bytes written");
+    const std::string the_table = "the TILE_TABLE at " + std::to_string(info.tileTable);
+    require_valid(extents, the_table);
+    require_valid(tiles, the_table);
     const Offset cipher = table.cipher_offset().__offset;   // NULL_OFFSET when the slide has none
     if (cipher != info.cipher.at)
         throw std::invalid_argument("IFE Builder: finalize: the TILE_TABLE names the codec cipher at " +
@@ -664,8 +686,8 @@ void write_summary(BYTE* base, Offset at, Size size, const BuilderFinalizeInfo& 
         .CIPHER_RUN_OFFSET    = cipher,
         .CIPHER_RUN_SIZE      = cipher == k::NULL_OFFSET ? 0 : info.cipher.runSize});
     if (!status)
-        throw std::runtime_error(std::string("IFE Builder: finalize failed to write the FILE_SUMMARY (block '") +
-                                 status.block + "', field '" + status.field + "')");
+        throw std::runtime_error("IFE Builder: finalize failed to write the FILE_SUMMARY at " + std::to_string(at) +
+                                 ": " + to_result(status).message);
 }
 }  // namespace
 

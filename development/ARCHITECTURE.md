@@ -177,7 +177,7 @@ the other. IFE's Python bindings (R-4) follow FastFHIR's `ff.Memory` /
 | read the stream being built | `Builder_t::query()` → `Parser` | `query()` → `Parser` |
 | reserve raw space | `claim_child_space(bytes)` | `builder->claim(bytes)` |
 | write into space claimed earlier | `claim_child_space` + a four-argument `STORE_*` | `builder->fill(offset, XxxCreateInfo)` |
-| name the root(s), then seal | `set_root(handle)`, then `finalize(algo)` | `finalize({tileTable, metadata, revision})`; the header has two roots |
+| name the root(s), then seal | `set_root(handle)`, then `finalize(algo)` | `finalize({tileTable, metadata, revision, cipher})`; the header has two roots, and the summary is filled from them (D32) |
 | read | `Parser(buffer, size)`, `Parser(Memory)` | `Parser(FileAccessInfo)`, `create_parser({filepath}, parser)` |
 
 ---
@@ -226,7 +226,7 @@ carry identity.
 | `ANNOTATION_GROUP_SIZES` | ARRAY | 1.0 | `ANNOTATIONS.GROUP_SIZES_OFFSET` | IFE | `append`/`fill` | `abstract_file_structure` | none |
 | `ANNOTATION_GROUP_BYTES` | BYTE_ARRAY | 1.0 | `ANNOTATIONS.GROUP_BYTES_OFFSET` | IFE | `append`/`fill` | `abstract_file_structure` | rule: none |
 | `CLINICAL_METADATA` | BYTE_ARRAY | 1.1 | `METADATA.CLINICAL_OFFSET` | `clinical_encodings`: HL7 v2, FHIR JSON, FastFHIR | `append_clinical`, one per file (D18) | `abstract_file_structure` | identity |
-| `FILE_SUMMARY` | BLOCK, optional | 1.1 | `FILE_HEADER.SUMMARY_OFFSET` | IFE (D32) | the caller, with the generated `store` | the generated handle and validator | none |
+| `FILE_SUMMARY` | BLOCK, optional | 1.1 | `FILE_HEADER.SUMMARY_OFFSET` | IFE (D32) | the Builder: reserved after the header and filled at `finalize` (SB-1.3); with `summary = false` or on the caller's arena, the caller, with the generated `store` | the generated handle and validator | none |
 
 ```mermaid
 flowchart LR

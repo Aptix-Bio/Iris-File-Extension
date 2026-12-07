@@ -25,6 +25,7 @@
 #include "IFE_Primitives.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <exception>
 #include <map>
 #include <optional>
@@ -108,6 +109,14 @@ FileMapEntry classify_block(const BYTE* base, Size size, uint32_t version, Offse
 }
 
 // RTM Recovery_01
+/// A generated block handle as fields_of() reads it: its type's header size at
+/// the version the handle was read at.
+template <class Block>
+concept VersionedBlock = requires(const Block& block) {
+    { Block::header_size_at(block.__version) } -> std::convertible_to<Size>;
+};
+
+// RTM Recovery_01
 // The bytes of a block's fields at `version`: its header region, the size its
 // type has at the file's version, which no stamped count or length sets. Never
 // past `extent`, the block's whole size as classify_block measured it within
@@ -115,8 +124,8 @@ FileMapEntry classify_block(const BYTE* base, Size size, uint32_t version, Offse
 Size fields_of(const BYTE* base, Size size, uint32_t version, Offset off, Size extent) {
     const k::RecoveryCodes tag = tag_at(base, size, off);
     const Size fields = b::with_block(tag, base, off, size, version, Size{p::BlockHeader::HEADER_SIZE},
-                                      [](const auto& h) -> Size {
-                                          return std::remove_cvref_t<decltype(h)>::header_size_at(h.__version);
+                                      []<VersionedBlock Block>(const Block& h) -> Size {
+                                          return Block::header_size_at(h.__version);
                                       });
     return std::clamp<Size>(fields, std::min<Size>(Size{p::BlockHeader::HEADER_SIZE}, extent), extent);
 }

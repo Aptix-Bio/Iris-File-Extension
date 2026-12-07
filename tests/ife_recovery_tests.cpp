@@ -553,15 +553,13 @@ void test_a_tile_entry_moved_into_a_block_opens_that_entry_alone() {
     const Offset summary = header.summary_offset().__offset;
     const Offset table   = header.tile_table_offset().__offset;
     IFE_CHECK(summary != k::NULL_OFFSET);
-    constexpr Offset INSIDE = 13;   // past the block's signature, within its fields
+    constexpr Offset INSIDE = p::BlockHeader::HEADER_SIZE + 3;   // past the block's signature, within its fields
     for (const Offset block : {summary, table})
         for (const Recovery::Edge& e : c0.edges) {
             if (e.slot.repr != Recovery::SlotRepr::TileEntry) continue;
             std::vector<BYTE> f = clean;
-            BYTE* word = f.data() + e.slot.seat;
-            constexpr std::uint64_t OFFSET_MASK = (std::uint64_t{1} << 40) - 1;   // a tile entry's u40 OFFSET
-            const std::uint64_t entry = ::Iris::File::load<std::uint64_t>(word);
-            ::Iris::File::store<std::uint64_t>(word, (entry & ~OFFSET_MASK) | (block + INSIDE));
+            ::Iris::File::store_u40(f.data() + e.slot.seat + b::TILE_OFFSETS::TILE_OFFSET::offset::OFFSET,
+                                    block + INSIDE);
             const Recovery::Census c = census_of(f);
             IFE_CHECK(c.points.size() == 1);
             if (c.points.size() != 1)

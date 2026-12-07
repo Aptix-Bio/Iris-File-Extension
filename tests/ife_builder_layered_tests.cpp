@@ -740,7 +740,7 @@ int main() {
         // and a placement the tile table does not name is refused.
         const std::vector<BYTE> model(16, 0x5A);
         const std::vector<CipherEntryInfo> entries = {{.firstLayer = 0, .lastLayer = 1, .model = model}};
-        const auto build = [&](bool name_the_cipher) {
+        const auto build = [&entries](bool name_the_cipher) {
             const Builder builder = Builder::create({.capacity = 1ULL << 20});
             builder.set_tile_table(two_layers());
             append_all(builder, 1);
@@ -773,9 +773,41 @@ int main() {
         }
         {
             const auto [builder, placement, finish] = build(false);
-            IFE_CHECK(throws_naming<std::invalid_argument>([&] { builder.finalize(finish); },
+            IFE_CHECK(throws_naming<std::invalid_argument>([&builder, &finish] { builder.finalize(finish); },
                                                            std::to_string(placement.at)));
         }
+    }
+    {
+        // Each block the summary lists must be the block named there: an
+        // offset that holds another block is refused naming the block and the
+        // offset, never summarized from the bytes it holds.
+        enum class Misnamed : uint8_t { TILE_TABLE, METADATA, LAYER_EXTENTS, TILE_OFFSETS };
+        const auto refused = [](Misnamed misnamed, std::string_view block) {
+            const Builder builder = Builder::create({.capacity = 1ULL << 20});
+            builder.set_tile_table(two_layers());
+            append_all(builder, 1);
+            const auto grid = two_layers();
+            const Offset tiles_at    = builder->append(b::TileOffsetsCreateInfo{.entries = builder.tile_offsets()});
+            const Offset extents_at  = builder->append(b::LayerExtentsCreateInfo{.entries = {
+                {.X_TILES = 1, .Y_TILES = 1, .SCALE = 0.5f}, {.X_TILES = 2, .Y_TILES = 2, .SCALE = 1.0f}}});
+            const Offset metadata_at = builder->append(b::MetadataCreateInfo{});
+            const Offset table_at    = builder->append(b::TileTableCreateInfo{
+                .ENCODING = k::TileEncodings::TILE_ENCODING_JPEG, .FORMAT = k::PixelFormats::FORMAT_R8G8B8A8,
+                .TILE_OFFSETS_OFFSET  = misnamed == Misnamed::TILE_OFFSETS ? metadata_at : tiles_at,
+                .LAYER_EXTENTS_OFFSET = misnamed == Misnamed::LAYER_EXTENTS ? metadata_at : extents_at,
+                .X_EXTENT = grid.extent.width, .Y_EXTENT = grid.extent.height, .TILE_LENGTH = grid.tileLength});
+            const BuilderFinalizeInfo finish{
+                .tileTable = misnamed == Misnamed::TILE_TABLE ? metadata_at : table_at,
+                .metadata  = misnamed == Misnamed::METADATA ? tiles_at : metadata_at};
+            // Each wrong offset holds an earlier block, so the bytes named lie within the file.
+            const Offset wrong_at = misnamed == Misnamed::METADATA ? tiles_at : metadata_at;
+            return throws_naming<std::invalid_argument>([&builder, &finish] { builder.finalize(finish); },
+                                                        "names " + std::string(block) + " at " + std::to_string(wrong_at));
+        };
+        IFE_CHECK(refused(Misnamed::TILE_TABLE, "TILE_TABLE"));
+        IFE_CHECK(refused(Misnamed::METADATA, "METADATA"));
+        IFE_CHECK(refused(Misnamed::LAYER_EXTENTS, "LAYER_EXTENTS"));
+        IFE_CHECK(refused(Misnamed::TILE_OFFSETS, "TILE_OFFSETS"));
     }
 
     if (g_failures == 0) std::printf("ife_builder_layered_tests: PASS\n");
