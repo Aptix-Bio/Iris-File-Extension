@@ -197,7 +197,7 @@ flowchart LR
 | `ci.yml` | `Iris-Slide builds against this branch` | the consumer's build against this checkout |
 | `ci.yml` | `address and undefined behaviour` | the suite under ASan and UBSan |
 | `ci.yml` | `specification document` | `cmake/build_document.cmake` and its three gates (`cmake/document_gates.cmake`, tested by `cmake/tests/document_gates_test.cmake` in the `spec` job), on the pinned toolchain, with every equation typeset |
-| `ci.yml` | `emscripten (the residency branch)` | the WebAssembly build of `IFE_Window` |
+| `ci.yml` | `emscripten (wasm32 library)` | `cmake --workflow --preset wasm32`: the static library compiled by Emscripten for wasm32, where `std::size_t` is 32 bits |
 | `ci.yml` | `big-endian (s390x)` | the suite on a big-endian host under emulation |
 | `review.yml` | `1. Aptix Review Agent`, `2. Update PR from Agent` | the rubric's items, the commit trace |
 | `release.yml` | `verify`, `package`, `document`, `generated`, `publish` | a tagged release |
