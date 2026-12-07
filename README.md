@@ -15,7 +15,9 @@ This is the official implementation of the Iris File Extension specification, pa
 > 157.9 MB on a slide from NCI's Imaging Data Commons); the saving depends on the slide. This repository serializes
 > and validates the block; Iris Slide trains and writes it.
 
-Example Iris slide files are hosted to test decoding are hosted at [the Iris-Example-Files repository](https://github.com/IrisDigitalPathology/Iris-Example-Files). 
+Example Iris slides for testing a decoder are hosted at
+[examples.iris.aptix.bio/test-slides](https://examples.iris.aptix.bio/test-slides/SHA256SUMS), each listed with its
+SHA-256; [Iris Slide's README](https://github.com/Aptix-Bio/Iris-Slide#example-slides) describes them.
 
 > [!CAUTION]
 > **This repository is primarily for scanner device manufacturers and programmers wishing to write custom encoders and decoders. If this does not describe your goals, you should instead incorporate the [Iris Slide Community Module](https://github.com/Aptix-Bio/Iris-Slide.git) into your project**. This repository allows for low-level manipulation of the Iris File Extension file structure in a very narrow scope: it just provides byte offsets and validation checks against the current IFE standard. Most programmers (particularly for research) attempting to access Iris files **should not use this repository** and use Iris Slide instead.
