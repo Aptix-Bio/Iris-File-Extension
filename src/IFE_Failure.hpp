@@ -46,6 +46,19 @@ namespace blocks { struct Status; }
 /// (IFE_Runtime.cpp).
 Result to_result(const blocks::Status& status) noexcept;
 
+// RTM Cipher_02, Write_05
+/// A generated block handle as a refusal reads it: its type's name, where it
+/// lies, whether it validates, and the check that failed when it does not.
+/// The Parser refuses such a block in a file it reads; the Builder refuses
+/// one a caller names at finalize.
+template <class Block>
+concept BlockHandle = requires(const Block& block) {
+    { Block::type } -> std::convertible_to<const char*>;
+    { block.__offset } -> std::convertible_to<Offset>;
+    static_cast<bool>(block);
+    { block.validate() } -> std::convertible_to<blocks::Status>;
+};
+
 /// A failure thrown inside the module. Derived from std::runtime_error so its
 /// message is copied without allocating, as an exception's must be.
 class Failure : public std::runtime_error {

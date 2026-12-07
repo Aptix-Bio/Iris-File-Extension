@@ -108,7 +108,8 @@ solver is not. Parts of this section name the removed engine.)
   itself, and meets a neighbour. A frame that took a flip leaves a hole exactly
   a frame wide in front of it.
 * **Only what is certain refuses a claim.** The scan refuses a stream only
-  where it would overlap the header or a block's 10-byte signature. Every
+  where it would overlap the header or a known block's fields at the file's
+  version (D13, amended 2026-12-06). Every
   extent is a claim the census weighs; refusing against extents let a damaged
   entry take its neighbours' bytes.
 * **A position is a boundary only when corroborated** (FastFHIR: a block that

@@ -463,6 +463,15 @@ struct IFE_EXPORT BuilderCreateInfo {
     /// `finalize` and `seal` refuse on such a Builder; the caller writes its
     /// header's fields and the file's length.
     Offset                head = 0;
+    /// Reserve the FILE_SUMMARY block right after the file header and fill it
+    /// at `finalize` with the blocks the caller placed, so a reader that
+    /// fetches byte ranges takes the header and the summary in its first
+    /// request (D32). The summary has a fixed size, so it is reserved before
+    /// the first claim, and the blocks it lists are wherever the caller put
+    /// them (D7). False writes no summary: SUMMARY_OFFSET is NULL_OFFSET and the
+    /// first claim lands right after the header. Ignored with `memory`, whose
+    /// header is the caller's.
+    bool                  summary = true;
 };
 
 /// The tile pyramid, declared once before any tile is appended. The same shape
@@ -491,6 +500,10 @@ struct IFE_EXPORT BuilderFinalizeInfo {
     Offset   metadata  = ::Iris::File::constants::NULL_OFFSET;
     /// FILE_REVISION.
     uint32_t revision  = 0;
+    /// Where `append_cipher` laid the codec cipher down, when the tile table
+    /// names one: the summary's CIPHER_RUN_OFFSET and CIPHER_RUN_SIZE. Its `at`
+    /// must equal the tile table's CIPHER_OFFSET, NULL_OFFSET when there is none.
+    CipherRunPlacement cipher = {};
 };
 
 class Builder_t;   ///< the write BODY — defined in "IFE_Builder.hpp"

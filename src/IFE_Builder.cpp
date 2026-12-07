@@ -43,23 +43,31 @@ Builder_t::Builder_t(const Iris::Memory& memory, const BuilderCreateInfo& info)
     : m_memory(memory),
       m_path(info.filepath),
       m_tile_frames(info.tile_frames),
+      m_summary(info.summary && info.memory == nullptr),
       m_base(reinterpret_cast<::Iris::File::BYTE*>(memory.base()))
 {
     // A builder writes into the mapping, so an empty one is a caller error,
     // not a stream to seal later.
     if (m_base == nullptr || m_memory.capacity() == 0)
         throw std::runtime_error("IFE Builder: the arena holds no writable mapping");
-    // The head starts past the FILE_HEADER (see m_head), so the arena must at
-    // least hold the header that seal will write there.
-    if (m_memory.capacity() < b::FILE_HEADER::header_size)
+    // RTM Write_05
+    // The head starts past the FILE_HEADER (see m_head), and past the
+    // FILE_SUMMARY reserved after it, so the arena must at least hold what
+    // finalize writes there. The summary has a fixed size, so it is reserved
+    // before the first claim and filled once the blocks it lists are placed
+    // (SB-1.3, D32): a reader's first range request then holds both.
+    const ::Iris::File::Size reserved =
+        b::FILE_HEADER::header_size + (m_summary ? b::FILE_SUMMARY::header_size : 0);
+    if (m_memory.capacity() < reserved)
         throw std::runtime_error(
             "IFE Builder: arena capacity (" + std::to_string(m_memory.capacity()) +
-            " bytes) cannot hold the " + std::to_string(b::FILE_HEADER::header_size) +
-            "-byte FILE_HEADER");
-    // The header region is never claimed (the head starts past it), so it is
-    // committed here: `seal` writes it, and a Windows anonymous arena faults on
-    // a page nobody committed (Iris::Memory::commit).
-    m_memory.commit(0, b::FILE_HEADER::header_size);
+            " bytes) cannot hold the " + std::to_string(reserved) +
+            "-byte FILE_HEADER and its reserved FILE_SUMMARY");
+    // The reserved region is never claimed (the head starts past it), so it is
+    // committed here: `finalize` writes it, and a Windows anonymous arena
+    // faults on a page nobody committed (Iris::Memory::commit).
+    m_memory.commit(0, reserved);
+    m_head.store(reserved, std::memory_order_release);
     // On the caller's arena the head starts where the caller says, past bytes
     // that are the caller's (RTM Cipher_02: the cipher appended in place).
     if (info.memory) {
@@ -613,6 +621,68 @@ Parser Builder_t::query() const
 
 // ---- finalize and seal --------------------------------------------------- //
 
+namespace {
+// RTM Write_05
+/// Refuses @p block unless its handle validates, naming the check that
+/// failed: an offset holding no block of that type gives the summary no
+/// extent to record. @p named_by says where the offset came from. The refusal
+/// is the caller's error, so it is std::invalid_argument, as the Builder's
+/// other refusals are until R-9; the Parser's refusal of a block in a file it
+/// reads is a conformance failure.
+template <BlockHandle Block>
+void require_valid(const Block& block, std::string_view named_by)
+{
+    if (!block)
+        throw std::invalid_argument("IFE Builder: finalize: " + std::string(named_by) + " names " +
+                                    std::string(Block::type) + " at " + std::to_string(block.__offset) +
+                                    ", which does not validate: " + to_result(block.validate()).message);
+}
+
+// RTM Write_05
+/// Fill the FILE_SUMMARY reserved at @p at with the blocks the caller placed:
+/// each listed block's offset as the chain records it and its extent, header
+/// and payload together, read through the generated handles of a file of
+/// @p size bytes. The codec cipher's run is the placement `append_cipher`
+/// returned, which must be the cipher the tile table names (SB-1.3).
+void write_summary(BYTE* base, Offset at, Size size, const BuilderFinalizeInfo& info)
+{
+    const b::TILE_TABLE table{base, info.tileTable, size, b::VERSION_WRITTEN};
+    const b::METADATA   metadata{base, info.metadata, size, b::VERSION_WRITTEN};
+    require_valid(table, "BuilderFinalizeInfo::tileTable");
+    require_valid(metadata, "BuilderFinalizeInfo::metadata");
+    const b::LAYER_EXTENTS extents = table.layer_extents_offset();
+    const b::TILE_OFFSETS  tiles   = table.tile_offsets_offset();
+    const std::string the_table = "the TILE_TABLE at " + std::to_string(info.tileTable);
+    require_valid(extents, the_table);
+    require_valid(tiles, the_table);
+    const Offset cipher = table.cipher_offset().__offset;   // NULL_OFFSET when the slide has none
+    if (cipher != info.cipher.at)
+        throw std::invalid_argument("IFE Builder: finalize: the TILE_TABLE names the codec cipher at " +
+                                    std::to_string(cipher) + " and BuilderFinalizeInfo::cipher names " +
+                                    std::to_string(info.cipher.at) +
+                                    "; pass the placement append_cipher returned for the cipher the table names");
+    const b::ICC_PROFILE icc = metadata.icc_color_offset();   // empty when none is encoded
+    const bool has_icc = icc.__offset != k::NULL_OFFSET;
+    if (has_icc) require_valid(icc, "the METADATA at " + std::to_string(info.metadata));
+    const b::Status status = b::store(base, at, b::FileSummaryCreateInfo{
+        .TILE_TABLE_OFFSET    = info.tileTable,
+        .TILE_TABLE_SIZE      = table.extent(),
+        .LAYER_EXTENTS_OFFSET = extents.__offset,
+        .LAYER_EXTENTS_SIZE   = extents.extent(),
+        .TILE_OFFSETS_OFFSET  = tiles.__offset,
+        .TILE_OFFSETS_SIZE    = tiles.extent(),
+        .METADATA_OFFSET      = info.metadata,
+        .METADATA_SIZE        = metadata.extent(),
+        .ICC_PROFILE_OFFSET   = icc.__offset,
+        .ICC_PROFILE_SIZE     = has_icc ? icc.extent() : 0,
+        .CIPHER_RUN_OFFSET    = cipher,
+        .CIPHER_RUN_SIZE      = cipher == k::NULL_OFFSET ? 0 : info.cipher.runSize});
+    if (!status)
+        throw std::runtime_error("IFE Builder: finalize failed to write the FILE_SUMMARY at " + std::to_string(at) +
+                                 ": " + to_result(status).message);
+}
+}  // namespace
+
 void Builder_t::finalize(const BuilderFinalizeInfo& info)
 {
     // RTM Cipher_02: the header and the length are the caller's on its arena.
@@ -633,10 +703,13 @@ void Builder_t::finalize(const BuilderFinalizeInfo& info)
                                std::to_string(info.metadata) +
                                ", which the Builder did not fill, so nothing names the "
                                "clinical stream at " + std::to_string(clinical));
+    const Offset summary = m_summary ? Offset{b::FILE_HEADER::header_size} : k::NULL_OFFSET;
+    if (m_summary) write_summary(m_base, summary, m_head.load(std::memory_order_acquire), info);
     seal(b::FileHeaderCreateInfo{
         .FILE_REVISION     = info.revision,
         .TILE_TABLE_OFFSET = info.tileTable,
-        .METADATA_OFFSET   = info.metadata});
+        .METADATA_OFFSET   = info.metadata,
+        .SUMMARY_OFFSET    = summary});
 }
 
 void Builder_t::seal(::Iris::File::blocks::FileHeaderCreateInfo header)

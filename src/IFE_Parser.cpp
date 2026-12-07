@@ -75,16 +75,6 @@ std::span<const BYTE> span_at(const FileAccessInfo& info, Offset offset, Size si
 }
 
 // RTM Cipher_02
-/// A generated block handle as names() reads it: where it lies, whether it
-/// validates, and the check that failed when it does not.
-template <class Block>
-concept BlockHandle = requires(const Block& block) {
-    { block.__offset } -> std::convertible_to<Offset>;
-    static_cast<bool>(block);
-    { block.validate() } -> std::convertible_to<b::Status>;
-};
-
-// RTM Cipher_02
 /// Whether an optional slot on the cipher path names @p block: false for
 /// NULL_OFFSET, and CONFORMANCE naming @p what for a block that does not
 /// validate, so a damaged block is refused before any field of it is read.
