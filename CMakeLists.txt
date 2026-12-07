@@ -60,7 +60,7 @@ option(IFE_CORPUS "Build the corpus conformance test (ife_corpus_tests)" ON)
 # machine without those tools building the library. Not part of
 # IRIS_EXTENSION_BUILD_ALL for the same reason: "all targets" must not mean
 # "install Ruby and Node".
-option(BUILD_SPEC_DOCUMENTS "Build the specification document (spec/ife_spec.adoc to HTML and PDF)" OFF)
+option(IFE_BUILD_SPEC_DOCUMENTS "Build the specification document (spec/ife_spec.adoc to HTML and PDF)" OFF)
 
 if(IRIS_EXTENSION_BUILD_ALL)
     set (IFE_BUILD_SHARED ON)
@@ -474,7 +474,8 @@ endforeach()
 # The outputs are declared to CMake, so an unchanged spec renders nothing on a
 # second invocation; the spec JSONs are already configure dependencies
 # (IFE_GENERATOR_INPUTS), so an edit regenerates the tables and rerenders here.
-if(BUILD_SPEC_DOCUMENTS)
+# RTM Doc_01
+if(IFE_BUILD_SPEC_DOCUMENTS)
     message(STATUS "Configured to build the specification document: "
                    "cmake --build <build> --target spec_documents")
     set(IFE_SPEC_DOCUMENT_HTML "${CMAKE_CURRENT_BINARY_DIR}/doc/ife_spec.html")
@@ -502,5 +503,5 @@ if(BUILD_SPEC_DOCUMENTS)
     )
     add_custom_target(spec_documents
         DEPENDS "${IFE_SPEC_DOCUMENT_HTML}" "${IFE_SPEC_DOCUMENT_PDF}")
-endif(BUILD_SPEC_DOCUMENTS)
+endif(IFE_BUILD_SPEC_DOCUMENTS)
 
