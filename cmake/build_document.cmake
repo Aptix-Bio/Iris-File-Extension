@@ -8,7 +8,9 @@
 # There is no preprocessor and no hand-written layout content: Asciidoctor resolves `include::`
 # itself, which is why the source is AsciiDoc rather than Markdown with a bespoke anchor syntax.
 # The same command builds it locally, in CI's `document` job and in the release, each a `run:`
-# step of one `cmake -P` script (PIPELINE rule 18, R-10.20.21).
+# step of one `cmake -P` script (PIPELINE rule 18, R-10.20.21). Configure with
+# -DBUILD_SPEC_DOCUMENTS=ON for a `spec_documents` target that runs this same script with the
+# build tree's own OUT and DOCS; the target calls this file rather than repeating it.
 #
 #   cmake [-DOUT=<folder>] [-DDOCS=<folder>] -P cmake/build_document.cmake
 #     OUT   the HTML and PDF        (default: build/doc)
