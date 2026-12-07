@@ -405,7 +405,8 @@ int main(int argc, char** argv) {
 
     if (failures) return 1;
 
-    if (!ife_write_file(argv[1], f)) return 1;   // it has said why
+    const bool written = ife_write_file(argv[1], f);
+    if (!written) return 1;   // it has said why
     std::printf("ife_corpus_writer_11: %llu bytes -> %s\n",
                 static_cast<unsigned long long>(file_size), argv[1]);
     return 0;

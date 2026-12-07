@@ -483,7 +483,8 @@ std::vector<BYTE> plain_slide(const std::vector<std::uint32_t>& tiles = {2}) {
 /// A slide on disk, for the mapping and the Parser.
 std::filesystem::path written(const std::vector<BYTE>& f, const char* name) {
     const auto path = std::filesystem::temp_directory_path() / name;
-    IFE_CHECK(ife_write_file(path, f));
+    const bool stored = ife_write_file(path, f);
+    IFE_CHECK(stored);
     return path;
 }
 
