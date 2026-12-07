@@ -66,42 +66,42 @@ inline std::string ife_corpus_dir(const char* __arg) {
 /// empty, so empty is the caller's failure signal. Never throws. (`Iris::BYTE`
 /// is `std::uint8_t`, so the return type is the callers' `std::vector<BYTE>`.)
 [[nodiscard]] inline std::vector<std::uint8_t> ife_read_file(const std::string& __path) {
-    ::Iris::Memory __file;
-    const ::Iris::Result __mapped = ::Iris::create_memory(
-        ::Iris::MemoryCreateInfo{.filepath = __path, .read_only = true}, __file);
-    if (__mapped.failed()) {
+    ::Iris::Memory file;
+    const ::Iris::Result mapped = ::Iris::create_memory(
+        ::Iris::MemoryCreateInfo{.filepath = __path, .read_only = true}, file);
+    if (mapped.failed()) {
         std::fprintf(stderr, "FAIL: cannot map %s (%s)\n", __path.c_str(),
-                     __mapped.message.c_str());
+                     mapped.message.c_str());
         return {};
     }
     // A read-only arena's capacity is the file's own size.
-    return std::vector<std::uint8_t>(__file.base(), __file.base() + __file.capacity());
+    return std::vector<std::uint8_t>(file.base(), file.base() + file.capacity());
 }
 
-/// Write @p __bytes to @p __path, replacing any file there: mapped writable at
+/// Write @p bytes to @p path, replacing any file there: mapped writable at
 /// exactly their size, copied in, closed. Any file already at the path is
 /// removed first, because a writable arena keeps existing content and only
 /// grows the file, so a longer one would keep its tail. On any failure prints
 /// why to stderr and returns false. Never throws.
-[[nodiscard]] inline bool ife_write_file(const std::filesystem::path& __path,
-                                         std::span<const std::uint8_t> __bytes) {
-    std::error_code __removed;
-    std::filesystem::remove(__path, __removed);   // false, no error, when absent
-    if (__removed) {
-        std::fprintf(stderr, "FAIL: cannot replace %s (%s)\n", __path.string().c_str(),
-                     __removed.message().c_str());
+[[nodiscard]] inline bool ife_write_file(const std::filesystem::path& path,
+                                         std::span<const std::uint8_t> bytes) {
+    std::error_code removed;
+    std::filesystem::remove(path, removed);   // false, no error, when absent
+    if (removed) {
+        std::fprintf(stderr, "FAIL: cannot replace %s (%s)\n", path.string().c_str(),
+                     removed.message().c_str());
         return false;
     }
-    ::Iris::Memory __file;
-    const ::Iris::Result __mapped = ::Iris::create_memory(
-        ::Iris::MemoryCreateInfo{.capacity = __bytes.size(), .filepath = __path}, __file);
-    if (__mapped.failed()) {
-        std::fprintf(stderr, "FAIL: cannot map %s for writing (%s)\n", __path.string().c_str(),
-                     __mapped.message.c_str());
+    ::Iris::Memory file;
+    const ::Iris::Result mapped = ::Iris::create_memory(
+        ::Iris::MemoryCreateInfo{.capacity = bytes.size(), .filepath = path}, file);
+    if (mapped.failed()) {
+        std::fprintf(stderr, "FAIL: cannot map %s for writing (%s)\n", path.string().c_str(),
+                     mapped.message.c_str());
         return false;
     }
-    std::memcpy(__file.base(), __bytes.data(), __bytes.size());
-    __file.close();   // Windows holds a mapped file open: release it for the next opener
+    std::memcpy(file.base(), bytes.data(), bytes.size());
+    file.close();   // Windows holds a mapped file open: release it for the next opener
     return true;
 }
 
