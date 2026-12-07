@@ -831,8 +831,8 @@ struct IFE_EXPORT File {
     /// A range rather than a copy, unlike Metadata::ICC_profile. A colour
     /// profile is a few kilobytes; this is a whole resource graph and can be
     /// megabytes, and lifting payloads into the abstraction is the one thing
-    /// this abstraction exists not to do. Read it with Iris::File::Window, or hand
-    /// base + clinicalOffset straight to the reader for whatever format the
+    /// this abstraction exists not to do. Hand base + clinicalOffset, within the
+    /// caller's own mapping, straight to the reader for whatever format the
     /// stream's leading bytes identify.
     ///
     /// This is the only member here that carries identity. Laboratory metadata
