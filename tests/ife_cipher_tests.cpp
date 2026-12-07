@@ -27,7 +27,6 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <concepts>
 #include <functional>
 #include <iterator>
@@ -484,8 +483,7 @@ std::vector<BYTE> plain_slide(const std::vector<std::uint32_t>& tiles = {2}) {
 /// A slide on disk, for the mapping and the Parser.
 std::filesystem::path written(const std::vector<BYTE>& f, const char* name) {
     const auto path = std::filesystem::temp_directory_path() / name;
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(f.data()),
-                                                static_cast<std::streamsize>(f.size()));
+    IFE_CHECK(ife_write_file(path, f));
     return path;
 }
 

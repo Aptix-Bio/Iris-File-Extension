@@ -45,23 +45,8 @@ using ::Iris::BYTE;
 
 /// The snapshot bytes, heap-allocated: the mapping the tree is built from.
 std::vector<BYTE> load_slide(const std::string& corpus_dir) {
-    const std::string path = corpus_dir + "/v1_0_witness.test_slide";
-    std::FILE* in = std::fopen(path.c_str(), "rb");
-    if (!in) {
-        std::fprintf(stderr, "FAIL: no snapshot at %s\n", path.c_str());
-        ++g_failures;
-        return {};
-    }
-    std::fseek(in, 0, SEEK_END);
-    const auto size = static_cast<std::size_t>(std::ftell(in));
-    std::fseek(in, 0, SEEK_SET);
-    std::vector<BYTE> bytes(size);
-    const auto read = std::fread(bytes.data(), 1, size, in);
-    std::fclose(in);
-    if (read != size) {
-        std::fprintf(stderr, "FAIL: read %zu of %zu bytes\n", read, size);
-        ++g_failures;
-    }
+    std::vector<BYTE> bytes = ife_load_fixture(corpus_dir, "v1_0_witness.test_slide");
+    if (bytes.empty()) ++g_failures;   // ife_read_file has said why
     return bytes;
 }
 

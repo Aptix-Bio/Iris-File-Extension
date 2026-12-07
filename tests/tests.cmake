@@ -152,10 +152,15 @@ if(IFE_BUILD_TESTS)
             ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
             ${IFE_SOURCE_DIR}/IFE_Window.cpp
             ${IFE_GENERATED_SOURCES}
+            ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
         )
+        # priv/ and IrisMemory.cpp: ife_read_file maps the corpus through
+        # Iris::Memory (tests/ife_corpus_path.hpp), as every target including
+        # that header does.
         target_include_directories(
             ife_corpus_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
                                      ${IFE_CORPUS_FIXTURE_DIR}
+                                     ${irisheaders_SOURCE_DIR}/priv
         )
         target_compile_features(ife_corpus_tests PRIVATE cxx_std_20)
         target_link_libraries(ife_corpus_tests PRIVATE ${IFE_Dependencies})
@@ -172,9 +177,11 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_read_file
     )
     target_include_directories(
         ife_runtime_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                  ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_runtime_tests PRIVATE cxx_std_20)
     # The writer's path is a test ARGUMENT, not a compile definition. As a
@@ -402,9 +409,11 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_read_file
     )
     target_include_directories(
         ife_lifetime_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                   ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_lifetime_tests PRIVATE cxx_std_20)
     target_link_libraries(ife_lifetime_tests PRIVATE ${IFE_Dependencies})
@@ -642,8 +651,11 @@ if(IFE_BUILD_TESTS)
         ${PROJECT_SOURCE_DIR}/tests/ife_v1_oracle_tests.cpp
         ${PROJECT_SOURCE_DIR}/tests/ife_v1_fixture.cpp
     )
+    # priv/ for ife_read_file's Iris::Memory; IrisFileExtensionLib compiles
+    # IrisMemory.cpp.
     target_include_directories(
         ife_v1_oracle_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                    ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_v1_oracle_tests PRIVATE cxx_std_20)
     target_link_libraries(
@@ -663,6 +675,7 @@ if(IFE_BUILD_TESTS)
     )
     target_include_directories(
         ife_v11_witness_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                      ${irisheaders_SOURCE_DIR}/priv   # as the oracle
     )
     target_compile_features(ife_v11_witness_tests PRIVATE cxx_std_20)
     target_link_libraries(
@@ -717,9 +730,11 @@ if(IFE_BUILD_TESTS)
         ife_corpus_writer_11 EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/ife_corpus_writer_11.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_write_file
     )
     target_include_directories(
         ife_corpus_writer_11 PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                     ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_corpus_writer_11 PRIVATE cxx_std_20)
     target_link_libraries(ife_corpus_writer_11 PRIVATE ${IFE_Dependencies})
@@ -733,11 +748,13 @@ if(IFE_BUILD_TESTS)
         # headers it includes. Without it the target does not link at all --
         # it is EXCLUDE_FROM_ALL, so that went unnoticed.
         ${IFE_BASELINE_FIXTURE_DIR}/generated/IFE_Blocks.cpp
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_write_file
     )
     target_include_directories(
         ife_snapshot_writer PRIVATE ${IFE_INCLUDE_DIR}
         ${IFE_BASELINE_FIXTURE_DIR}/generated
         ${PROJECT_SOURCE_DIR}/tests
+        ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_snapshot_writer PRIVATE cxx_std_20)
     target_link_libraries(ife_snapshot_writer PRIVATE ${IFE_Dependencies})

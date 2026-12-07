@@ -9,33 +9,16 @@
  * either the generated or the retired layer.
  */
 #include "ife_v11_fixture.hpp"
+#include "ife_corpus_path.hpp"   // ife_read_file
 
-#include <cstdio>
 #include <vector>
 
 namespace v11_fixture {
 
 std::vector<unsigned char> load_snapshot(const std::string& __path, Expected& __expected) {
     __expected = expectations();
-
-    std::FILE* in = std::fopen(__path.c_str(), "rb");
-    if (!in) {
-        std::fprintf(stderr, "ife_v11_fixture: could not open %s\n", __path.c_str());
-        return {};
-    }
-    std::vector<unsigned char> bytes;
-    std::fseek(in, 0, SEEK_END);
-    const long n = std::ftell(in);
-    std::fseek(in, 0, SEEK_SET);
-    if (n > 0) bytes.resize(static_cast<std::size_t>(n));
-    const auto read = std::fread(bytes.data(), 1, bytes.size(), in);
-    std::fclose(in);
-
-    if (read != bytes.size()) {
-        std::fprintf(stderr, "ife_v11_fixture: short read from %s\n", __path.c_str());
-        return {};
-    }
-    __expected.file_size = bytes.size();
+    std::vector<unsigned char> bytes = ife_read_file(__path);   // empty: it has said why
+    if (!bytes.empty()) __expected.file_size = bytes.size();
     return bytes;
 }
 
