@@ -91,19 +91,6 @@ if(IFE_BUILD_TESTS)
     target_link_libraries(ife_header_only_odr_tests PRIVATE ${IFE_Dependencies})
     add_test(NAME ife_header_only_odr_tests COMMAND ife_header_only_odr_tests)
 
-    # Residency.  The remote mode exists for the browser; its transport is a
-    # function pointer precisely so the cache and bounds logic can be driven
-    # here, natively, with a stub.
-    add_executable(
-        ife_window_tests
-        ${PROJECT_SOURCE_DIR}/tests/ife_window_tests.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
-    )
-    target_include_directories(ife_window_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR})
-    target_compile_features(ife_window_tests PRIVATE cxx_std_20)
-    target_link_libraries(ife_window_tests PRIVATE ${IFE_Dependencies})
-    add_test(NAME ife_window_tests COMMAND ife_window_tests)
-
     # The corpus: hosted fixtures pinned by digest in tests/corpus/manifest.json
     # (examples.iris.aptix.bio; never committed -- see tests/corpus/README.md).
     # Fetched at configure into the gitignored .deps/corpus/ so every test that
@@ -150,12 +137,16 @@ if(IFE_BUILD_TESTS)
             ife_corpus_tests
             ${PROJECT_SOURCE_DIR}/tests/ife_corpus_tests.cpp
             ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-            ${IFE_SOURCE_DIR}/IFE_Window.cpp
             ${IFE_GENERATED_SOURCES}
+            ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
         )
+        # priv/ and IrisMemory.cpp: ife_read_file maps the corpus through
+        # Iris::Memory (tests/ife_corpus_path.hpp), as every target including
+        # that header does.
         target_include_directories(
             ife_corpus_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
                                      ${IFE_CORPUS_FIXTURE_DIR}
+                                     ${irisheaders_SOURCE_DIR}/priv
         )
         target_compile_features(ife_corpus_tests PRIVATE cxx_std_20)
         target_link_libraries(ife_corpus_tests PRIVATE ${IFE_Dependencies})
@@ -170,11 +161,12 @@ if(IFE_BUILD_TESTS)
         ife_runtime_tests
         ${PROJECT_SOURCE_DIR}/tests/ife_runtime_tests.cpp
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_read_file
     )
     target_include_directories(
         ife_runtime_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                  ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_runtime_tests PRIVATE cxx_std_20)
     # The writer's path is a test ARGUMENT, not a compile definition. As a
@@ -200,7 +192,6 @@ if(IFE_BUILD_TESTS)
         ife_api_contract_tests
         ${PROJECT_SOURCE_DIR}/tests/ife_api_contract_tests.cpp
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
     )
     target_include_directories(
@@ -217,7 +208,6 @@ if(IFE_BUILD_TESTS)
         ife_advanced_api_tests
         ${PROJECT_SOURCE_DIR}/tests/ife_advanced_api_tests.cpp
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
     )
     target_include_directories(
@@ -235,7 +225,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         # Iris::Memory's OS calls (create_memory / truncate_file),
         # which the Builder drives. Same source the library and the large-file
@@ -260,7 +249,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -281,7 +269,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -303,7 +290,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -326,7 +312,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -352,7 +337,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Recovery.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -378,7 +362,6 @@ if(IFE_BUILD_TESTS)
         ${IFE_SOURCE_DIR}/IFE_Recovery.cpp
         ${IFE_SOURCE_DIR}/IFE_Builder.cpp
         ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp
     )
@@ -400,11 +383,12 @@ if(IFE_BUILD_TESTS)
         ife_lifetime_tests
         ${PROJECT_SOURCE_DIR}/tests/ife_lifetime_tests.cpp
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_read_file
     )
     target_include_directories(
         ife_lifetime_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                   ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_lifetime_tests PRIVATE cxx_std_20)
     target_link_libraries(ife_lifetime_tests PRIVATE ${IFE_Dependencies})
@@ -487,7 +471,6 @@ if(IFE_BUILD_TESTS)
         ife_example_runtime
         ${PROJECT_SOURCE_DIR}/examples/slide_info_abstraction.cpp
         ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
-        ${IFE_SOURCE_DIR}/IFE_Window.cpp
         ${IFE_GENERATED_SOURCES}
         # The example maps the slide through Iris::Memory (same read-only
         # path as slide_info_abstraction). IFE_USE_RUNTIME must apply to this
@@ -642,8 +625,11 @@ if(IFE_BUILD_TESTS)
         ${PROJECT_SOURCE_DIR}/tests/ife_v1_oracle_tests.cpp
         ${PROJECT_SOURCE_DIR}/tests/ife_v1_fixture.cpp
     )
+    # priv/ for ife_read_file's Iris::Memory; IrisFileExtensionLib compiles
+    # IrisMemory.cpp.
     target_include_directories(
         ife_v1_oracle_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                    ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_v1_oracle_tests PRIVATE cxx_std_20)
     target_link_libraries(
@@ -663,6 +649,7 @@ if(IFE_BUILD_TESTS)
     )
     target_include_directories(
         ife_v11_witness_tests PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                      ${irisheaders_SOURCE_DIR}/priv   # as the oracle
     )
     target_compile_features(ife_v11_witness_tests PRIVATE cxx_std_20)
     target_link_libraries(
@@ -717,9 +704,11 @@ if(IFE_BUILD_TESTS)
         ife_corpus_writer_11 EXCLUDE_FROM_ALL
         ${PROJECT_SOURCE_DIR}/tests/ife_corpus_writer_11.cpp
         ${IFE_GENERATED_SOURCES}
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_write_file
     )
     target_include_directories(
         ife_corpus_writer_11 PRIVATE ${IFE_INCLUDE_DIR} ${IFE_GENERATED_DIR}
+                                     ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_corpus_writer_11 PRIVATE cxx_std_20)
     target_link_libraries(ife_corpus_writer_11 PRIVATE ${IFE_Dependencies})
@@ -733,11 +722,13 @@ if(IFE_BUILD_TESTS)
         # headers it includes. Without it the target does not link at all --
         # it is EXCLUDE_FROM_ALL, so that went unnoticed.
         ${IFE_BASELINE_FIXTURE_DIR}/generated/IFE_Blocks.cpp
+        ${irisheaders_SOURCE_DIR}/src/IrisMemory.cpp   # ife_write_file
     )
     target_include_directories(
         ife_snapshot_writer PRIVATE ${IFE_INCLUDE_DIR}
         ${IFE_BASELINE_FIXTURE_DIR}/generated
         ${PROJECT_SOURCE_DIR}/tests
+        ${irisheaders_SOURCE_DIR}/priv
     )
     target_compile_features(ife_snapshot_writer PRIVATE cxx_std_20)
     target_link_libraries(ife_snapshot_writer PRIVATE ${IFE_Dependencies})
@@ -780,7 +771,7 @@ if(IFE_BUILD_TESTS)
     # fixture tool) go under one "Tests" folder instead of a top-level entry
     # each. The libraries and the example stay top-level.
     foreach(t ife_bytes_tests ife_blocks_tests
-              ife_blocks_header_only_tests ife_window_tests
+              ife_blocks_header_only_tests
               ife_runtime_tests ife_lifetime_tests ife_version_gating_tests
               ife_version_gating_backward_tests ife_example_runtime
               ife_validation_tests ife_v1_oracle_tests ife_v11_witness_tests)

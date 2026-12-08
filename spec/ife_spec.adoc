@@ -62,8 +62,8 @@ the address below, and may be consumed in any of the following forms:
 * *Shared library.* Dynamically linked, exporting the semantic API — file
   validation, structure abstraction, file mapping and recovery. The generated
   byte layer is deliberately not exported; it is reached header-only.
-* *WebAssembly.* The same sources compile under Emscripten, with remote byte
-  ranges fetched on demand rather than memory-mapped.
+* *WebAssembly.* The same sources compile under Emscripten, reading the bytes
+  of a file the caller holds in memory.
 
 
 The schema, **the reference implementation**, this document's sources, and the

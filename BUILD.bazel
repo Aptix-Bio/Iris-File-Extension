@@ -94,7 +94,6 @@ filegroup(
         "include/IFE_Recovery.hpp",
         "include/IFE_Builder.hpp",
         "include/IFE_Parser.hpp",
-        "include/IFE_Window.hpp",
     ],
 )
 
@@ -111,9 +110,9 @@ filegroup(
 )
 
 # ── Core library ────────────────────────────────────────────────────────────
-# The static equivalent of CMake's IrisFileExtensionLib: IFE_Runtime.cpp,
-# IFE_Window.cpp, the generated block layer, and exactly the two Iris-Headers
-# sources IFE consumes. IFE_Validation.cpp stays out — see :ife_validation.
+# The static equivalent of CMake's IrisFileExtensionLib: IFE_Runtime.cpp, the
+# generated block layer, and exactly the two Iris-Headers sources IFE consumes.
+# IFE_Validation.cpp stays out — see :ife_validation.
 # The generated block layer's definitions, compiled once and shared.
 #
 # It exists because two libraries need them and neither should depend on the
@@ -137,7 +136,6 @@ cc_library(
         "src/IFE_Recovery.cpp",
         "src/IFE_Builder.cpp",
         "src/IFE_Parser.cpp",
-        "src/IFE_Window.cpp",
         "src/IFE_Failure.hpp",   # private: how a failure leaves the module (R-8)
         "src/IFE_CipherStreams.hpp",   # private: the one slicing of a VQ index stream (R-10.20)
     ],
@@ -218,7 +216,6 @@ cc_binary(
     srcs = [
         "examples/slide_info_abstraction.cpp",
         "src/IFE_Runtime.cpp",
-        "src/IFE_Window.cpp",
         "src/IFE_Failure.hpp",
         "src/IFE_CipherStreams.hpp",
         ":src_headers",

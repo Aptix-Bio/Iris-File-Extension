@@ -44,6 +44,8 @@ git clone --depth 1 https://github.com/Aptix-Bio/Iris-File-Extension.git
 # Optional cmake flags to consider: 
 #   -DCMAKE_INSTALL_PREFIX='' for custom install directory
 #   -DIFE_BUILD_EXAMPLES=ON to test build the included examples
+#   -DIFE_BUILD_SPEC_DOCUMENTS=ON for the specification PDF and HTML
+#     (needs Ruby 3.2+ with Bundler and Node.js 20+; build target spec_documents)
 cmake -B ./Iris-File-Extension/build ./Iris-File-Extension 
 cmake --build ./Iris-File-Extension/build --config Release
 cmake --install ./Iris-File-Extension/build

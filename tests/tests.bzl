@@ -215,14 +215,6 @@ def ife_tests(
         ],
     )
 
-    cc_test(
-        name = "ife_window_tests",
-        srcs = ["tests/ife_window_tests.cpp"],
-        copts = copts,
-        size = "small",
-        deps = [ife],
-    )
-
     # The public API end to end, against the fetched snapshot.
     cc_test(
         name = "ife_runtime_tests",

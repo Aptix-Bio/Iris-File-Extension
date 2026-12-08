@@ -25,9 +25,9 @@ name: CI
 #   sanitizers  the packed loads read exactly 3 and exactly 5 bytes. Without
 #               ASan those tests are ordinary passing round-trips and prove
 #               nothing
-#   wasm        the project's only __EMSCRIPTEN__ branch. Every native build
-#               takes the other side of that #if, so without this job the
-#               ranged-fetch path is never compiled at all
+#   wasm        the static library compiled for wasm32 by Emscripten, where
+#               std::size_t is 32 bits: the build a browser reads slides with,
+#               which no native job compiles (WR-1.2)
 #   document    the specification renders: a schema change that breaks it
 #               fails here rather than at publication
 #   big-endian  IFE is little-endian on disk at every version, which is a
@@ -369,26 +369,29 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
-    name: emscripten (the residency branch)
+    name: emscripten (wasm32 library)
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Emscripten at the release Iris-Slide's JavaScript module pins (its
+      # scripts/bootstrap_emsdk.cmake), so this job compiles IFE as the module
+      # links it; the action exports EMSDK, which the preset's toolchain names,
+      # and caches the SDK in the gitignored .deps/ under a key naming the
+      # version, so a run downloads it only when the pin moves.
       - uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
-
-      # src/IFE_Window.cpp holds the project's only __EMSCRIPTEN__ branch, and
-      # no other job compiles it: every native build takes the other side of
-      # the #if. Without this step the ranged-fetch path -- EM_ASYNC_JS body
-      # included -- is never seen by a compiler at all.
-      - name: Fetch dependencies (native)
-        run: cmake -B build
-      - name: Compile the Emscripten branch
-        run: |
-          emcc -std=c++20 -Werror -c src/IFE_Window.cpp \
-            -I include -I src -I .deps/irisheaders-src/include -I .deps/irisheaders-src/priv \
-            -o /tmp/ife_window_wasm.o
+        with:
+          version: 6.0.13
+          actions-cache-folder: .deps/emsdk-cache
+      # WR-1.2 (RTM Release_03): the library a browser reads slides with, where std::size_t is
+      # 32 bits, so code that assumes a 64-bit size_t fails here and nowhere
+      # else (shown by a planted static_assert on the pull request).
+      - name: Build the static library for wasm32
+        run: cmake --workflow --preset wasm32
 
   big-endian:
     if: ${{ !github.event.pull_request.draft }}
@@ -413,8 +416,8 @@ jobs:
       # configure on the host; only the test binaries are emulated.
       - name: Install the s390x cross compiler and QEMU user mode
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends g++-s390x-linux-gnu qemu-user ninja-build
-      # The whole ctest suite under emulation, including the three suites that
-      # touch bytes (bytes, blocks, window) and the v1 oracle, which reads
+      # The whole ctest suite under emulation, including the two suites that
+      # touch bytes (bytes, blocks) and the v1 oracle, which reads
       # bytes the shipped encoder wrote on a host whose byte order is the
       # opposite of every machine either was developed on.
       # ife_host_byte_order_tests fails unless the binaries execute big-endian.

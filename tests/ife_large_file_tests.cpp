@@ -219,26 +219,9 @@ void test_v1_slide_above_4GiB(const std::string& __dir, const std::string& __cor
     // FILE_SIZE and the first two tile-offset entries are rewritten: the
     // whole point of this test is that everything else stays exactly as the
     // shipped encoder wrote it.
-    std::vector<Iris::BYTE> snapshot;
-    {
-        std::FILE* in = std::fopen((__corpus_dir + "/v1_0_witness.test_slide").c_str(), "rb");
-        if (!in) {
-            std::fprintf(stderr, "FAIL: no snapshot in %s\n", __corpus_dir.c_str());
-            ++g_failures;
-            return;
-        }
-        std::fseek(in, 0, SEEK_END);
-        const long n = std::ftell(in);
-        std::fseek(in, 0, SEEK_SET);
-        if (n > 0) snapshot.resize(static_cast<std::size_t>(n));
-        const auto read = std::fread(snapshot.data(), 1, snapshot.size(), in);
-        std::fclose(in);
-        if (read != snapshot.size()) {
-            std::fprintf(stderr, "FAIL: short read of the snapshot\n");
-            ++g_failures;
-            return;
-        }
-    }
+    const std::vector<Iris::BYTE> snapshot =
+        ife_load_fixture(__corpus_dir, "v1_0_witness.test_slide");
+    if (snapshot.empty()) { ++g_failures; return; }   // ife_read_file has said why
 
     Iris::BYTE* p = file.base();
     std::memcpy(p, snapshot.data(), snapshot.size());

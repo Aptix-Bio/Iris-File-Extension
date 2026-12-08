@@ -119,6 +119,13 @@ Traps that have already cost this project time:
   (`tests/tests.cmake`). It breaks the whole configure, not just the corpus
   test — which is why a manifest entry must never name an object that is not
   yet hosted. A build with tests off never contacts the host at all.
+- The specification document is opt-in: `cmake -B build -DIFE_BUILD_SPEC_DOCUMENTS=ON`
+  then `cmake --build build --target spec_documents` writes
+  `build/doc/ife_spec.{html,pdf}`. It needs Ruby 3.2+ with Bundler and
+  Node.js 20+, so it is deliberately in no default build — a build without
+  them still builds the library. `cmake/document_gates.cmake` decides whether
+  the render is good; Asciidoctor's exit code does not (it exits 0 through a
+  missing include).
 
 ## The code rules
 

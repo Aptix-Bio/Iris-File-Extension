@@ -65,23 +65,12 @@ std::vector<BYTE> v1_slide(v1_fixture::Expected& expected) {
 
     // .test_slide, not .iris: nothing should mistake a build-tree fixture
     // for a real slide, and no tool should try to open it as one.
-    const std::string path = g_corpus_dir + "/v1_0_witness.test_slide";
-    std::FILE* in = std::fopen(path.c_str(), "rb");
-    if (!in) { std::fprintf(stderr, "FAIL: no snapshot at %s\n", path.c_str()); ++g_failures; return {}; }
-    std::fseek(in, 0, SEEK_END);
+    std::vector<BYTE> bytes = ife_load_fixture(g_corpus_dir, "v1_0_witness.test_slide");
+    if (bytes.empty()) { ++g_failures; return bytes; }   // ife_read_file has said why
     // The file's own length, not a number this test computed: the shipped
     // encoder decided how big its blocks are, and the size on disk is the
     // only honest source.
-    const auto size = static_cast<std::size_t>(std::ftell(in));
-    std::fseek(in, 0, SEEK_SET);
-    std::vector<BYTE> bytes(size);
-    const auto read = std::fread(bytes.data(), 1, size, in);
-    std::fclose(in);
-    if (read != size) {
-        std::fprintf(stderr, "FAIL: read %zu of %zu bytes\n", read, size);
-        ++g_failures;
-    }
-    expected.file_size = size;
+    expected.file_size = bytes.size();
     return bytes;
 }
 

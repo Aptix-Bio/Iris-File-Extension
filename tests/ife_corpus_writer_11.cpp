@@ -35,6 +35,7 @@
  * Usage: ife_corpus_writer_11 <output-path>
  */
 #include "IFE_Blocks.hpp"
+#include "ife_corpus_path.hpp"   // ife_write_file
 #include "ife_v11_fixture.hpp"
 
 #include <cstdio>
@@ -404,17 +405,8 @@ int main(int argc, char** argv) {
 
     if (failures) return 1;
 
-    std::FILE* out = std::fopen(argv[1], "wb");
-    if (!out) {
-        std::fprintf(stderr, "ife_corpus_writer_11: could not open %s\n", argv[1]);
-        return 1;
-    }
-    const auto written = std::fwrite(f.data(), 1, f.size(), out);
-    std::fclose(out);
-    if (written != f.size()) {
-        std::fprintf(stderr, "ife_corpus_writer_11: short write\n");
-        return 1;
-    }
+    const bool written = ife_write_file(argv[1], f);
+    if (!written) return 1;   // it has said why
     std::printf("ife_corpus_writer_11: %llu bytes -> %s\n",
                 static_cast<unsigned long long>(file_size), argv[1]);
     return 0;

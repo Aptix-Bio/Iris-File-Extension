@@ -85,12 +85,6 @@
 #include "IrisSlideTypes.hpp"
 
 #include "IFE_Blocks.hpp"
-// Iris::File::Window is the Emscripten windowed fetch (remote file ranges over
-// HTTP). Native builds never use it; gating keeps it out of native
-// consumers' translation units and out of the native install.
-#ifdef __EMSCRIPTEN__
-#include "IFE_Window.hpp"
-#endif
 
 namespace Iris {
 class Memory;   ///< Iris-Headers' VMA (priv/IrisMemory.hpp); a Builder may build on a caller's
@@ -163,8 +157,8 @@ enum class FileError : std::uint32_t {
 ///
 /// The file must be mapped read-only; the abstraction never writes through it.
 /// A single argument keeps the entry points Vulkan-shaped — the receiver is
-/// the struct — so a future access option (a Window for remote ranges, a
-/// write intent) extends the struct, never the signature.
+/// the struct — so a future access option (a write intent, say) extends the
+/// struct, never the signature.
 struct IFE_EXPORT FileAccessInfo {
     const BYTE* file_ptr  = nullptr;   ///< Read-only mapping of the file.
     Size        file_size = 0;         ///< Bytes available at file_ptr.
@@ -837,8 +831,8 @@ struct IFE_EXPORT File {
     /// A range rather than a copy, unlike Metadata::ICC_profile. A colour
     /// profile is a few kilobytes; this is a whole resource graph and can be
     /// megabytes, and lifting payloads into the abstraction is the one thing
-    /// this abstraction exists not to do. Read it with Iris::File::Window, or hand
-    /// base + clinicalOffset straight to the reader for whatever format the
+    /// this abstraction exists not to do. Hand base + clinicalOffset, within the
+    /// caller's own mapping, straight to the reader for whatever format the
     /// stream's leading bytes identify.
     ///
     /// This is the only member here that carries identity. Laboratory metadata

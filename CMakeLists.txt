@@ -48,10 +48,20 @@ option(IFE_BUILD_SHARED "Build shared Iris File Extension Libraries" ON)
 option(IFE_BUILD_STATIC "Build static Iris File Extension Libraries" ON)
 option(IFE_BUILD_EXAMPLES "Build shared Iris File Extension Example implementations" OFF)
 option(IFE_BUILD_TESTS "Build IFE unit/stress tests" OFF)
+
 # Disables ONLY the corpus conformance test target. It never disables the
 # corpus fetch: the oracle, the runtime tests and the >4 GiB test all read
 # the fetched snapshot, so a build without it is not a build.
 option(IFE_CORPUS "Build the corpus conformance test (ife_corpus_tests)" ON)
+
+# Off by default: the document needs Ruby with Bundler and Node.js, which the
+# library build does not, and its pinned toolchain is fetched over the network
+# on the first render. Adding a target (rather than to a default build) keeps a
+# machine without those tools building the library. Not part of
+# IRIS_EXTENSION_BUILD_ALL for the same reason: "all targets" must not mean
+# "install Ruby and Node".
+option(IFE_BUILD_SPEC_DOCUMENTS "Build the specification document (spec/ife_spec.adoc to HTML and PDF)" OFF)
+
 if(IRIS_EXTENSION_BUILD_ALL)
     set (IFE_BUILD_SHARED ON)
     set (IFE_BUILD_STATIC ON)
@@ -179,21 +189,12 @@ set (
     ${irisheaders_SOURCE_DIR}/include/IrisTypes.hpp
     ${irisheaders_SOURCE_DIR}/include/IrisSlideTypes.hpp
 )
-# IFE_Window.{hpp,cpp} is Emscripten-only (the WASM remote windowed fetch).
-# A native install leaves its header out. An Emscripten install carries it,
-# since IrisFileExtension.hpp includes it under __EMSCRIPTEN__: Iris-Slide's
-# JavaScript module links an installed wasm32-emscripten IFE through vcpkg
-# (Iris-Slide VcpkgCaching_2), and failed with "'IFE_Window.hpp' file not found".
-if(EMSCRIPTEN)
-    list(APPEND IFE_SourcesExport ${IFE_INCLUDE_DIR}/IFE_Window.hpp)
-endif()
 set (
     IFE_SourcesPriv
     ${IFE_SOURCE_DIR}/IFE_Runtime.cpp
     ${IFE_SOURCE_DIR}/IFE_Recovery.cpp
     ${IFE_SOURCE_DIR}/IFE_Builder.cpp
     ${IFE_SOURCE_DIR}/IFE_Parser.cpp
-    ${IFE_SOURCE_DIR}/IFE_Window.cpp
     ${irisheaders_SOURCE_DIR}/src/IrisBuffer.cpp
     # Iris::MemoryArena's OS calls.  Split out of priv/IrisMemory.hpp so that
     # windows.h -- and the PLANES/TRANSPARENT/ERROR/IN/OUT macros the lint
@@ -462,4 +463,45 @@ foreach(_ife_target IN LISTS _ife_directory_targets)
         target_compile_definitions(${_ife_target} PRIVATE IFE_EXPORT= IRIS_EXPORT=)
     endif()
 endforeach()
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The specification document — spec/ife_spec.adoc → HTML and PDF
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# cmake/build_document.cmake is the one command that builds the document — here,
+# in CI's `document` job and in the release (PIPELINE rule 18) — so this target
+# invokes it rather than repeating it.
+#
+# The outputs are declared to CMake, so an unchanged spec renders nothing on a
+# second invocation; the spec JSONs are already configure dependencies
+# (IFE_GENERATOR_INPUTS), so an edit regenerates the tables and rerenders here.
+# RTM Doc_01
+if(IFE_BUILD_SPEC_DOCUMENTS)
+    message(STATUS "Configured to build the specification document: "
+                   "cmake --build <build> --target spec_documents")
+    set(IFE_SPEC_DOCUMENT_HTML "${CMAKE_CURRENT_BINARY_DIR}/doc/ife_spec.html")
+    set(IFE_SPEC_DOCUMENT_PDF  "${CMAKE_CURRENT_BINARY_DIR}/doc/ife_spec.pdf")
+    add_custom_command(
+        OUTPUT "${IFE_SPEC_DOCUMENT_HTML}" "${IFE_SPEC_DOCUMENT_PDF}"
+        COMMAND "${CMAKE_COMMAND}"
+                "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/doc"
+                "-DDOCS=${IFE_DOCS_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_document.cmake"
+        DEPENDS
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/ife_spec.adoc
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/ife-pdf-theme.yml
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/document_tools/Gemfile
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/document_tools/Gemfile.lock
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/document_tools/package.json
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/document_tools/package-lock.json
+            ${CMAKE_CURRENT_SOURCE_DIR}/spec/document_tools/mathjax_fill_only.rb
+            ${IFE_GENERATOR_INPUTS}
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_document.cmake
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/document_toolchain.cmake
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/document_gates.cmake
+        COMMENT "Building the IFE specification document (HTML and PDF)"
+        VERBATIM
+    )
+    add_custom_target(spec_documents
+        DEPENDS "${IFE_SPEC_DOCUMENT_HTML}" "${IFE_SPEC_DOCUMENT_PDF}")
+endif(IFE_BUILD_SPEC_DOCUMENTS)
 
